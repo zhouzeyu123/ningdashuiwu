@@ -1,0 +1,1698 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>水务智能巡检机器人系统</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    font-family: -apple-system, "Microsoft YaHei", sans-serif;
+    background: #0f1923; color: #c5d0e0; height: 100vh;
+    display: flex; flex-direction: column;
+  }
+  header {
+    background: linear-gradient(135deg, #1a2b3c, #2d4a6b);
+    padding: 12px 24px; border-bottom: 1px solid #2a3f55;
+    display: flex; align-items: center; gap: 16px;
+  }
+  header h1 { font-size: 20px; color: #fff; }
+  header .status-dot {
+    width: 10px; height: 10px; border-radius: 50%; background: #666;
+    transition: background .3s;
+  }
+  header .status-dot.online { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+  header .status-dot.busy { background: #fbbf24; box-shadow: 0 0 8px #fbbf24; }
+  header .conn-text { font-size: 13px; color: #8899aa; }
+
+  /* 控制区 */
+  .control-panel {
+    padding: 20px 24px; background: #162028; border-bottom: 1px solid #2a3f55;
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  }
+  .mic-btn {
+    width: 64px; height: 64px; border-radius: 50%; border: none;
+    background: linear-gradient(135deg, #3b82f6, #1d4ed8); color: #fff;
+    font-size: 28px; cursor: pointer; transition: all .2s;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .mic-btn:hover { transform: scale(1.05); }
+  .mic-btn.recording { background: linear-gradient(135deg, #b96b74, #8f4f58); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100%{box-shadow:0 0 0 0 rgba(185,107,116,.32);} 50%{box-shadow:0 0 0 14px rgba(185,107,116,0);} }
+
+  .transcript-box {
+    flex: 1; min-width: 280px; min-height: 48px; padding: 12px 16px;
+    background: #0d1419; border: 1px solid #2a3f55; border-radius: 8px;
+    color: #a0b0c0; font-size: 15px; display: flex; align-items: center;
+  }
+  .transcript-box .placeholder { color: #556677; }
+  .transcript-box .text { color: #e0e8f0; }
+
+  /* 可编辑自然语言输入框 */
+  .cmd-input {
+    flex: 1; min-width: 280px; min-height: 48px; max-height: 120px;
+    padding: 12px 16px; background: #0d1419; border: 1px solid #2a3f55;
+    border-radius: 8px; color: #e0e8f0; font-size: 15px; outline: none;
+    font-family: inherit; resize: none; line-height: 1.4;
+    transition: border-color .2s;
+  }
+  .cmd-input:focus { border-color: #3b82f6; }
+  .cmd-input::placeholder { color: #556677; }
+
+  .send-btn {
+    padding: 14px 28px; border: none; border-radius: 8px; cursor: pointer;
+    background: #16a34a; color: #fff; font-size: 15px; font-weight: 600;
+    transition: background .2s; min-width: 110px;
+  }
+  .send-btn:hover { background: #15803d; }
+  .send-btn:disabled { background: #2a3f55; cursor: not-allowed; }
+  /* 运行中变红：停止任务 */
+  .send-btn.stop-mode { background: #dc2626; animation: pulseRed 1.2s infinite; }
+  .send-btn.stop-mode:hover { background: #b91c1c; }
+  @keyframes pulseRed { 0%,100%{box-shadow:0 0 0 0 rgba(220,38,38,.5);} 50%{box-shadow:0 0 0 10px rgba(220,38,38,0);} }
+
+  /* 预定义任务下拉框 */
+  .preset-select {
+    padding: 12px 14px; border: 1px solid #2a3f55; border-radius: 8px;
+    background: #0d1419; color: #c5d0e0; font-size: 14px; cursor: pointer;
+    outline: none; min-width: 160px; transition: all .2s;
+  }
+  .preset-select:hover { border-color: #3b82f6; }
+  .preset-select:focus { border-color: #3b82f6; }
+  .preset-select option { background: #162028; color: #c5d0e0; padding: 8px; }
+
+  .control-actions {
+    margin-left: auto; display: flex; align-items: center; gap: 12px;
+    flex: 0 0 auto;
+  }
+
+  /* 运行概览：减少零散状态消息，把关键状态集中展示 */
+  .ops-dashboard {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1px; background: #263747; border-bottom: 1px solid #2a3f55;
+  }
+  .ops-card {
+    min-height: 70px; padding: 12px 16px; background: #101923;
+    display: flex; flex-direction: column; justify-content: center; gap: 6px;
+  }
+  .ops-label {
+    color: #718298; font-size: 12px; line-height: 1; white-space: nowrap;
+  }
+  .ops-value {
+    color: #e8eef5; font-size: 15px; line-height: 1.3;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .ops-value.ok { color: #4ade80; }
+  .ops-value.busy { color: #fbbf24; }
+  .ops-value.error { color: #ef4444; }
+  .ops-value.muted { color: #8899aa; }
+
+  .activity-strip {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 24px; background: #0c141c; border-bottom: 1px solid #223244;
+    color: #8ea0b4; font-size: 13px; min-height: 38px;
+  }
+  .activity-strip strong { color: #dce7f3; font-weight: 600; }
+  .activity-dot {
+    width: 8px; height: 8px; border-radius: 50%; background: #556677; flex: 0 0 auto;
+  }
+  .activity-dot.ok { background: #4ade80; box-shadow: 0 0 8px rgba(74,222,128,.45); }
+  .activity-dot.busy { background: #fbbf24; box-shadow: 0 0 8px rgba(251,191,36,.45); }
+  .activity-dot.error { background: #ef4444; box-shadow: 0 0 8px rgba(239,68,68,.45); }
+
+  .compact-feed {
+    background: #101923; border: 1px solid #24364a; border-radius: 8px;
+    margin-bottom: 12px; overflow: hidden;
+  }
+  .compact-feed-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 9px 12px; background: #162331; color: #9fb0c3; font-size: 12px;
+  }
+  .compact-feed-body {
+    height: 38px; overflow: hidden; padding: 6px 12px;
+    font-size: 13px; line-height: 1.7; color: #aab8c8;
+  }
+  .compact-event {
+    display: flex; gap: 8px; align-items: baseline; padding: 2px 0;
+    border-bottom: 1px solid rgba(255,255,255,.04);
+  }
+  .compact-event:last-child { border-bottom: 0; }
+  .compact-event time { color: #62758a; font-size: 11px; min-width: 54px; }
+  .compact-event span { overflow-wrap: anywhere; }
+  .compact-event.error span { color: #ff9b9b; }
+  .compact-event.ok span { color: #8ee6a7; }
+
+  /* ==================== CSS 变量 ==================== */
+  :root {
+    --log-panel-width: 420px;
+    --float-right: 22px;
+    --float-size: 46px;
+    --antd-primary: #1677ff;
+    --antd-primary-hover: #4096ff;
+    --antd-shadow: 0 6px 16px rgba(0, 0, 0, .28);
+  }
+
+  /* 主体布局 */
+  .main { flex: 1; display: flex; overflow: hidden; position: relative; }
+  .assistant-panel {
+    flex: 1 1 auto; padding: 20px; overflow-y: auto; min-width: 0;
+    transition: flex-basis .25s ease;
+  }
+  .main.expanded .assistant-panel { flex: 1 1 auto; }
+
+  /* 右侧日志面板：折叠时宽度真正为0 */
+  .log-panel {
+    flex: 0 0 0; width: 0; min-width: 0; max-width: 0;
+    padding: 0; margin: 0; border: 0;
+    opacity: 0; visibility: hidden; pointer-events: none; overflow: hidden;
+    background: #0a1015; display: flex; flex-direction: column;
+    transition: flex-basis .25s ease, width .25s ease, opacity .25s ease;
+  }
+  .main.expanded .log-panel {
+    flex-basis: var(--log-panel-width); width: var(--log-panel-width);
+    min-width: 320px; max-width: 50vw;
+    border-left: 1px solid #2a3f55;
+    opacity: 1; visibility: visible; pointer-events: auto;
+  }
+
+  /* 可拖动分隔条 */
+  .log-resizer {
+    flex: 0 0 5px; cursor: col-resize; background: transparent;
+    transition: background .15s; display: none;
+  }
+  .main.expanded .log-resizer { display: block; }
+  .log-resizer:hover, .is-resizing .log-resizer { background: rgba(22,119,255,.35); }
+
+  /* 日志面板头部 */
+  .log-panel-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 16px; border-bottom: 1px solid #2a3f55; flex-shrink: 0;
+  }
+  .log-panel-title { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #c5d0e0; }
+  .log-live-dot {
+    width: 8px; height: 8px; border-radius: 50%; background: #4ade80;
+    box-shadow: 0 0 6px #4ade80; animation: livePulse 1.5s infinite;
+  }
+  @keyframes livePulse { 0%,100%{opacity:1;} 50%{opacity:.4;} }
+  .log-panel-actions { display: flex; align-items: center; gap: 8px; }
+  .log-panel-action {
+    padding: 4px 12px; border: 1px solid #2a3f55; border-radius: 6px;
+    background: transparent; color: #8899aa; font-size: 12px; cursor: pointer;
+    transition: all .15s;
+  }
+  .log-panel-action:hover { background: #1a2b3c; color: #fff; }
+  .log-panel-action.close { font-size: 18px; padding: 2px 10px; line-height: 1; }
+  .log-panel .terminal { flex: 1; overflow-y: auto; padding: 12px 16px; }
+  .log-panel .panel-title { display: none; }
+
+  .panel-title { font-size: 13px; color: #556677; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 1px; }
+
+  /* ==================== Ant Design 风格悬浮按钮 ==================== */
+  .ant-float-group {
+    position: fixed; z-index: 1200;
+    right: var(--float-right); top: 45%; transform: translateY(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    transition: right .25s ease;
+  }
+  body.log-panel-open .ant-float-group { right: var(--float-right); }
+  .ant-float-btn {
+    position: relative;
+    width: var(--float-size); height: var(--float-size); padding: 0;
+    border: 1px solid rgba(255,255,255,.12); border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #f7f9fb; color: #25313d; box-shadow: var(--antd-shadow);
+    cursor: pointer; transition: transform .18s cubic-bezier(.2,0,0,1), color .18s ease, background .18s ease, box-shadow .18s ease;
+  }
+  .ant-float-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ant-float-btn:hover {
+    color: var(--antd-primary); background: #fff; transform: translateY(-2px);
+    box-shadow: 0 8px 22px rgba(0,0,0,.34), 0 0 0 1px rgba(22,119,255,.08);
+  }
+  .ant-float-btn:active { transform: translateY(0) scale(.94); }
+  .ant-float-btn.active {
+    color: #fff; background: var(--antd-primary); border-color: var(--antd-primary);
+    box-shadow: 0 7px 20px rgba(22,119,255,.38);
+  }
+  /* Tooltip */
+  .ant-float-tooltip {
+    position: absolute; right: calc(100% + 12px); top: 50%;
+    transform: translateY(-50%) translateX(5px) scale(.98);
+    padding: 6px 9px; border-radius: 6px; background: rgba(0,0,0,.88); color: #fff;
+    font-size: 12px; white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease, visibility .18s;
+  }
+  .ant-float-btn:hover .ant-float-tooltip,
+  .ant-float-btn:focus-visible .ant-float-tooltip {
+    opacity: 1; visibility: visible;
+    transform: translateY(-50%) translateX(0) scale(1);
+  }
+  .ant-float-tooltip::after {
+    content: ""; position: absolute; left: 100%; top: 50%; transform: translateY(-50%);
+    border: 5px solid transparent; border-left-color: rgba(0,0,0,.88);
+  }
+  /* 未读角标 */
+  .ant-float-badge {
+    position: absolute; top: -5px; right: -6px;
+    min-width: 19px; height: 19px; padding: 0 5px;
+    border: 2px solid #0f1923; border-radius: 10px;
+    background: #ff4d4f; color: #fff; font-size: 10px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+
+  /* Claude 回复 */
+  .assistant-msg {
+    background: #1a2b3c; border-left: 3px solid #3b82f6; padding: 12px 16px;
+    margin-bottom: 10px; border-radius: 0 6px 6px 0; color: #d0dae8; font-size: 14px;
+    line-height: 1.6; white-space: pre-wrap; animation: fadeIn .3s;
+  }
+  .assistant-msg.result-msg {
+    border-left-color: #2f7dd8;
+  }
+  .assistant-msg.summary-msg {
+    border-left-color: #2563eb;
+    background: #12263c;
+  }
+  .summary-title {
+    display: block; color: #bfdbfe; font-weight: 700; margin-bottom: 6px;
+  }
+  .summary-body {
+    display: block; white-space: pre-wrap;
+  }
+  .result-title {
+    display: block; color: #dbeafe; font-weight: 700; margin-bottom: 6px;
+  }
+  .result-body {
+    display: block; white-space: pre-wrap;
+  }
+  .assistant-msg.streaming::after {
+    content: ""; display: inline-block; width: 7px; height: 1.1em;
+    margin-left: 3px; vertical-align: -2px; background: currentColor;
+    animation: caretBlink .9s steps(1) infinite;
+  }
+  @keyframes caretBlink { 0%,45%{opacity:1;} 46%,100%{opacity:0;} }
+  @keyframes fadeIn { from{opacity:0; transform:translateY(6px);} to{opacity:1; transform:translateY(0);} }
+
+  /* 脚本执行状态卡片 */
+  .tool-card {
+    background: #0d1419; border: 1px solid #2a3f55; border-radius: 8px;
+    margin-bottom: 10px; overflow: hidden; animation: fadeIn .3s;
+  }
+  .tool-card-header {
+    padding: 8px 14px; background: #162028; font-size: 13px; color: #fbbf24;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .tool-card-header .icon { font-size: 14px; }
+  .tool-card-body {
+    padding: 10px 14px; font-family: "Consolas", "Courier New", monospace;
+    font-size: 13px; color: #88a090; white-space: pre-wrap; max-height: 320px;
+    overflow-y: auto; line-height: 1.5;
+  }
+  .tool-card.running .tool-card-header { color: #fbbf24; }
+  .tool-card.done .tool-card-header { color: #4ade80; }
+
+  /* 终端日志 */
+  .terminal { font-family: "Consolas","Courier New",monospace; font-size: 13px; line-height: 1.6; }
+  .terminal .line { padding: 1px 0; }
+  .terminal .line.result { color: #4ade80; }
+  .terminal .line.error { color: #ef4444; }
+  .terminal .line.info { color: #60a5fa; }
+  .terminal .line.muted { color: #556677; }
+
+  .empty-hint { color: #3a4a5a; font-size: 14px; text-align: center; padding: 40px; }
+
+  /* 滚动条 */
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #2a3f55; border-radius: 4px; }
+
+  /* 浅色工作台主题：降低压迫感，保留状态色用于快速判断 */
+  body {
+    background:
+      radial-gradient(circle at 18% 12%, rgba(0, 209, 255, .16), transparent 28%),
+      linear-gradient(135deg, #051631 0%, #082448 48%, #061629 100%);
+    color: #dcecff;
+  }
+  header {
+    background: linear-gradient(90deg, rgba(7, 31, 67, .96), rgba(11, 83, 139, .94), rgba(7, 31, 67, .96));
+    border-bottom-color: rgba(0, 190, 255, .45);
+    box-shadow: 0 1px 18px rgba(0, 168, 255, .20);
+    padding: 9px 22px;
+  }
+  header h1 { color: #eaf8ff; text-shadow: 0 0 12px rgba(0, 209, 255, .38); }
+  header .conn-text { color: #9ccfff; }
+  .control-panel {
+    background: rgba(4, 19, 42, .58); border-bottom-color: rgba(0, 190, 255, .28);
+  }
+  .cmd-input, .transcript-box, .preset-select {
+    background: rgba(9, 42, 84, .72); border-color: rgba(0, 190, 255, .34); color: #dcecff;
+  }
+  .cmd-input:focus, .preset-select:focus, .preset-select:hover {
+    border-color: #21c9ff; box-shadow: 0 0 0 3px rgba(33,201,255,.16);
+  }
+  .cmd-input::placeholder, .transcript-box .placeholder { color: #9ccfff; }
+  .send-btn { background: #23835f; }
+  .send-btn:hover { background: #1c6f50; }
+  .send-btn:disabled {
+    background: rgba(142, 199, 244, .20);
+    color: #9ab4d0;
+    border: 1px solid rgba(0, 190, 255, .24);
+  }
+  .control-actions { margin-left: auto; }
+  .mic-btn {
+    background: linear-gradient(135deg, #6f8da8, #526f88);
+    box-shadow: 0 6px 16px rgba(82,111,136,.18);
+  }
+  .mic-btn:hover {
+    background: linear-gradient(135deg, #66839d, #4b667e);
+    box-shadow: 0 8px 18px rgba(82,111,136,.22);
+  }
+  .mic-btn.recording {
+    background: linear-gradient(135deg, #b96b74, #8f4f58);
+    box-shadow: 0 6px 16px rgba(143,79,88,.2);
+  }
+  .ops-dashboard {
+    background: rgba(9, 42, 84, .72); border-bottom-color: rgba(0, 190, 255, .34);
+  }
+  .ops-card {
+    background: rgba(8, 34, 70, .86);
+    min-height: 54px; padding: 8px 16px; gap: 5px;
+  }
+  .ops-label { color: #8fbce8; font-size: 11px; }
+  .ops-value { color: #e6f7ff; font-size: 14px; }
+  .ops-value.ok { color: #37f0b2; }
+  .ops-value.busy { color: #ffd166; }
+  .ops-value.error { color: #ff6f91; }
+  .ops-value.muted { color: #9ab4d0; }
+  .activity-strip {
+    background: rgba(5, 21, 45, .88); border-bottom-color: rgba(0, 190, 255, .28); color: #a7c9ee;
+    min-height: 30px; padding: 6px 22px;
+  }
+  .activity-strip strong { color: #e6f7ff; }
+  .compact-feed {
+    background: rgba(4, 19, 42, .72); border-color: rgba(0, 190, 255, .34);
+  }
+  .compact-feed-header {
+    background: rgba(10, 58, 103, .76); color: #b9e8ff; border-bottom: 1px solid rgba(0, 190, 255, .26);
+  }
+  .compact-feed-body { color: #dcecff; }
+  .compact-event { border-bottom-color: rgba(0, 190, 255, .14); }
+  .compact-event time { color: #83bde8; }
+  .compact-event.error span { color: #ff6f91; }
+  .compact-event.ok span { color: #37f0b2; }
+  .main { background: transparent; }
+  .assistant-panel { background: transparent; }
+  .panel-title { color: #78899d; }
+  .assistant-msg {
+    background: rgba(7, 31, 67, .78); border-left-color: #21c9ff; color: #dcecff;
+    box-shadow: inset 0 0 14px rgba(0, 190, 255, .06);
+  }
+  .assistant-msg.result-msg {
+    background: rgba(7, 31, 67, .78); border-left-color: #21c9ff; color: #dcecff;
+  }
+  .assistant-msg.summary-msg {
+    background: rgba(8, 52, 96, .82); border-left-color: #37f0b2; color: #e6f7ff;
+  }
+  .summary-title { color: #b9e8ff; }
+  .assistant-msg.result-msg.ok { border-left-color: #23835f; }
+  .assistant-msg.result-msg.error { border-left-color: #c2413a; }
+  .result-title { color: #b9e8ff; }
+  .assistant-msg.result-msg.ok .result-title { color: #37f0b2; }
+  .assistant-msg.result-msg.error .result-title { color: #ffb3c4; }
+  .tool-card {
+    background: #f8fbff; border-color: #c4d9ef;
+    box-shadow: 0 1px 4px rgba(30,92,160,.08);
+  }
+  .tool-card-header { background: #fff7e6; color: #a16207; }
+  .tool-card.done .tool-card-header { color: #23835f; background: #edf9f2; }
+  .tool-card-body { color: #304153; background: #fbfdff; }
+  .log-panel {
+    background: #ffffff;
+  }
+  .main.expanded .log-panel { border-left-color: #d8e2ec; }
+  .log-panel-header { border-bottom-color: #d8e2ec; background: #f8fbfe; }
+  .log-panel-title { color: #263445; }
+  .log-panel-action {
+    border-color: #cfdce8; color: #5f7187; background: #ffffff;
+  }
+  .log-panel-action:hover { background: #eef5fb; color: #1f2d3d; }
+  .terminal .line.info { color: #2f6fb8; }
+  .terminal .line.result { color: #23835f; }
+  .terminal .line.error { color: #c2413a; }
+  .terminal .line.muted, .empty-hint { color: #94a3b5; }
+  .ant-float-btn {
+    background: #ffffff; color: #304153; border-color: #d6e1ec;
+    box-shadow: 0 8px 22px rgba(52, 71, 94, .16);
+  }
+  .ant-float-btn:hover { box-shadow: 0 10px 24px rgba(52, 71, 94, .2); }
+  .ant-float-badge { border-color: #061629; }
+
+  /* 巡检工作台布局 */
+  .console-layout {
+    display: grid;
+    grid-template-columns: minmax(420px, 1.42fr) minmax(300px, .82fr) minmax(300px, .76fr);
+    gap: 12px; padding: 12px; background: transparent; overflow: hidden;
+    align-items: stretch;
+  }
+  .workspace, .center-workspace, .right-console {
+    min-width: 0; min-height: 0; display: grid; gap: 12px;
+  }
+  .workspace {
+    grid-template-rows: minmax(270px, 1.06fr) minmax(245px, .94fr);
+  }
+  .center-workspace {
+    grid-template-rows: minmax(320px, 1fr) minmax(220px, .9fr);
+  }
+  .stage-card {
+    background: linear-gradient(180deg, rgba(8, 41, 84, .92), rgba(6, 27, 58, .96));
+    border: 1px solid rgba(0, 190, 255, .46); border-radius: 8px;
+    box-shadow: inset 0 0 18px rgba(0, 170, 255, .08), 0 0 18px rgba(0, 116, 255, .16);
+    min-width: 0; min-height: 0;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .stage-header {
+    min-height: 40px; padding: 9px 14px; border-bottom: 1px solid rgba(0, 190, 255, .34);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .stage-title { font-size: 14px; font-weight: 700; color: #e6f7ff; }
+  .stage-subtitle { font-size: 12px; color: #83bde8; white-space: nowrap; }
+  .video-surface {
+    position: relative; flex: 1; min-height: 230px;
+    background:
+      linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px) 0 0 / 42px 42px,
+      linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px) 0 0 / 42px 42px,
+      linear-gradient(135deg, rgba(11, 47, 91, .88), rgba(18, 74, 121, .72));
+    display: flex; align-items: center; justify-content: center; color: #9ccfff;
+  }
+  .video-placeholder { text-align: center; line-height: 1.8; }
+  .video-placeholder strong { display: block; color: #e6f7ff; font-size: 18px; }
+  .camera-feed-img {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none;
+  }
+  .camera-feed-video {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none;
+  }
+  .video-status {
+    position: absolute; left: 14px; top: 14px; padding: 4px 9px; border-radius: 6px;
+    background: rgba(4, 22, 47, .78); color: #aee9ff; font-size: 12px; border: 1px solid rgba(0, 190, 255, .38);
+    z-index: 2;
+  }
+  .map-surface {
+    flex: 1; padding: 10px; display: grid; grid-template-rows: minmax(90px, 1fr) 58px; gap: 6px;
+    background: rgba(5, 24, 52, .42);
+  }
+  .map-canvas-wrap {
+    position: relative; min-height: 90px; border: 1px solid rgba(0, 190, 255, .40); border-radius: 8px;
+    background: rgba(6, 31, 66, .86); overflow: hidden; cursor: grab;
+  }
+  .map-canvas-wrap canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+  }
+  #robotOverlay { pointer-events: none; background: transparent; }
+  .map-controls {
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    color: #9ccfff; font-size: 11px; flex-wrap: wrap;
+  }
+  .map-controls label {
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  }
+  .map-controls select, .view-btn {
+    height: 24px; border: 1px solid rgba(0, 190, 255, .34); border-radius: 5px;
+    background: rgba(9, 42, 84, .72); color: #dcecff; font-size: 11px;
+  }
+  .map-controls select { padding: 0 6px; max-width: 76px; }
+  .view-btn { padding: 0 7px; cursor: pointer; }
+  .view-btn.active {
+    border-color: #21c9ff; color: #ffffff; background: rgba(33,201,255,.18);
+  }
+  .robot-status {
+    color: #83bde8; min-width: 42px; text-align: left; white-space: nowrap;
+  }
+  .route-map {
+    width: 100%; height: 100%; min-height: 90px; border: 1px solid rgba(0, 190, 255, .40); border-radius: 8px;
+    background:
+      linear-gradient(90deg, rgba(0,190,255,.16) 1px, transparent 1px) 0 0 / 28px 28px,
+      linear-gradient(rgba(0,190,255,.16) 1px, transparent 1px) 0 0 / 28px 28px,
+      rgba(6, 31, 66, .86);
+  }
+  .route-map path { fill: none; stroke: #21c9ff; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 4px rgba(33,201,255,.55)); }
+  .route-map .planned { stroke: rgba(142, 199, 244, .48); stroke-width: 3; stroke-dasharray: 7 7; filter: none; }
+  .route-map circle { fill: #071f43; stroke: #21c9ff; stroke-width: 3; }
+  .route-map text { fill: #b9e8ff; font-size: 12px; font-weight: 700; }
+  .robot-marker { fill: #37f0b2; stroke: #e6f7ff; stroke-width: 4; }
+  .task-legend {
+    display: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  }
+  .legend-pill {
+    border: 1px solid #c7dcf1; border-radius: 6px; padding: 5px 8px;
+    background: #ffffff; color: #526f88; font-size: 12px; text-align: center;
+  }
+  .legend-pill.active { border-color: #2f7dd8; color: #1f4f82; background: #eef6ff; }
+  .detection-grid {
+    flex: 1; padding: 14px; display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr);
+    gap: 12px;
+  }
+  .water-panel, .audio-panel {
+    border: 1px solid rgba(0, 190, 255, .34); border-radius: 8px; background: rgba(7, 31, 67, .58); padding: 12px; min-width: 0;
+  }
+  .water-panel {
+    display: grid; grid-template-rows: auto 1fr auto; gap: 10px;
+  }
+  .water-content {
+    display: block; min-height: 0;
+  }
+  .water-visual-frame {
+    position: relative; min-height: 172px; height: 100%; border: 1px solid rgba(0, 190, 255, .36);
+    border-radius: 8px; background: rgba(4, 19, 42, .78); overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .water-overlay-img {
+    display: none; position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain; border: 0; border-radius: 0; background: rgba(4, 19, 42, .78);
+  }
+  .meter-wrap {
+    display: contents;
+  }
+  .water-image-indicator {
+    width: 86px; height: 108px; border-radius: 8px; border: 1px solid rgba(33,201,255,.58);
+    background: linear-gradient(180deg, rgba(9,42,84,.9), rgba(12,78,126,.72)); position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; color: #7ee7ff;
+    font-size: 13px; font-weight: 700; text-align: center;
+  }
+  .water-image-indicator::before {
+    content: ""; position: absolute; inset: 13px 14px 34px; border: 2px solid #7da7d8;
+    border-radius: 6px; background:
+      linear-gradient(135deg, transparent 52%, rgba(47,125,216,.18) 53%),
+      linear-gradient(45deg, rgba(35,131,95,.14), transparent 55%);
+  }
+  .water-image-indicator::after {
+    content: "图像识别"; position: absolute; left: 0; right: 0; bottom: 13px;
+  }
+  .metric-stack { display: none; }
+  .water-text-output {
+    min-height: 36px; border: 1px solid rgba(0, 190, 255, .36); border-radius: 7px; background: rgba(4, 19, 42, .72);
+    color: #b9e8ff; font-size: 13px; display: flex; align-items: center; padding: 8px 10px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .right-console { grid-template-rows: auto minmax(420px, 1fr); }
+  .dog-status-grid {
+    padding: 14px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+  }
+  .dog-metric {
+    border: 1px solid rgba(0, 190, 255, .34); border-radius: 8px; padding: 10px; background: rgba(4, 19, 42, .56);
+  }
+  .dog-metric label { display: block; color: #8fc6f0; font-size: 12px; margin-bottom: 5px; }
+  .dog-metric strong { color: #e6f7ff; font-size: 18px; line-height: 1.2; overflow-wrap: anywhere; }
+  .command-card .control-panel {
+    padding: 16px; border: 0; background: transparent; display: grid; grid-template-columns: 64px minmax(0, 1fr);
+    align-items: start; gap: 12px;
+  }
+  .command-card .cmd-input { grid-column: 1 / -1; min-width: 0; width: 100%; min-height: 130px; }
+  .command-card .control-actions { grid-column: 1 / -1; width: 100%; margin-left: 0; display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .command-card .send-btn, .command-card .preset-select { width: 100%; }
+  .command-card .mic-btn { width: 64px; height: 64px; font-size: 25px; }
+  .transcript-box { min-width: 0; width: 100%; min-height: 72px; font-size: 13px; }
+  .assistant-panel {
+    padding: 0; flex: initial; overflow: hidden;
+  }
+  .assistant-panel .panel-title { margin: 0; padding: 10px 14px; border-bottom: 1px solid #e1e9f1; }
+  .assistant-panel .panel-title { border-bottom-color: rgba(0, 190, 255, .34); color: #9ccfff; }
+  .compact-feed {
+    margin: 12px 14px 0; background: rgba(4, 19, 42, .72);
+    border-color: rgba(0, 190, 255, .34);
+  }
+  .compact-feed-header {
+    background: rgba(10, 58, 103, .76); color: #b9e8ff;
+    border-bottom-color: rgba(0, 190, 255, .26);
+  }
+  .compact-feed-body { background: rgba(4, 19, 42, .58); color: #dcecff; }
+  .compact-event { border-bottom-color: rgba(0, 190, 255, .14); }
+  .compact-event time { color: #83bde8; }
+  #assistantArea { flex: 1; overflow-y: auto; padding: 12px 14px; min-height: 160px; }
+  .tool-card { display: none; }
+  .report-actions {
+    padding: 0 14px 14px; display: flex; justify-content: flex-end;
+  }
+  .report-btn {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 34px;
+    padding: 7px 14px; border-radius: 6px; border: 1px solid rgba(55,240,178,.74);
+    color: #031c2c; background: linear-gradient(180deg, #73f7c5, #37d79d);
+    text-decoration: none; font-size: 13px; font-weight: 800;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.22) inset, 0 6px 16px rgba(26, 215, 153, .22);
+  }
+  .report-btn:not(.disabled):hover { filter: brightness(1.06); }
+  .report-btn.disabled {
+    pointer-events: none; border-color: rgba(142,199,244,.28); color: #86a9c8; background: rgba(9, 42, 84, .42); font-weight: 500;
+    box-shadow: none;
+  }
+  .log-resizer, .log-panel, .ant-float-group { display: none !important; }
+
+  .patrol-progress {
+    position: relative;
+    border: 1px solid rgba(0, 190, 255, .34); border-radius: 8px;
+    background: rgba(4, 19, 42, .64); padding: 0 12px;
+    min-height: 58px;
+  }
+  .progress-head {
+    display: none;
+  }
+  .progress-percent {
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+    color: #17334d; font-size: 10px; line-height: 1; font-weight: 800;
+    text-shadow: 0 1px 0 rgba(255,255,255,.58); z-index: 4; pointer-events: none;
+  }
+  .progress-track {
+    --progress: 0%;
+    position: relative; height: 7px; border-radius: 999px;
+    background:
+      linear-gradient(90deg, #37d79d 0 var(--progress), #dce6ec var(--progress) 100%);
+    overflow: visible; margin: 31px 10px 0;
+    box-shadow:
+      inset 0 1px 2px rgba(1, 18, 34, .3),
+      0 0 0 1px rgba(255,255,255,.72),
+      0 0 12px rgba(33,201,255,.18);
+  }
+  .progress-track::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0;
+    width: var(--progress); max-width: 100%; border-radius: inherit;
+    background: linear-gradient(90deg, rgba(255,255,255,.22) 0 14%, transparent 14% 28%);
+    background-size: 42px 100%;
+    opacity: 0;
+    pointer-events: none; z-index: 1;
+  }
+  .progress-track.is-running::before {
+    opacity: 1; animation: progressFlow 1.2s linear infinite;
+  }
+  .progress-track.is-complete {
+    box-shadow:
+      inset 0 1px 2px rgba(1, 18, 34, .3),
+      0 0 0 1px rgba(255,255,255,.72),
+      0 0 8px rgba(55,240,178,.16);
+  }
+  .progress-fill {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 0%; height: auto; border-radius: inherit;
+    background: transparent;
+    box-shadow: 0 0 10px rgba(47,145,212,.42);
+    transition: width .55s cubic-bezier(.22,.8,.32,1);
+    overflow: hidden; z-index: 1;
+  }
+  .progress-fill::after {
+    content: ""; position: absolute; inset: 2px 0 2px auto; width: 46px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.75), transparent);
+    filter: blur(.3px); transform: translateX(28px);
+    animation: progressSweep 1.35s ease-in-out infinite;
+  }
+  .progress-track-points {
+    position: absolute; inset: 0; pointer-events: none;
+  }
+  .track-point {
+    position: absolute; top: 50%; transform: translate(-50%, -50%);
+    width: 6px; height: 6px; border-radius: 50%;
+    background: #ffffff; box-shadow: 0 0 6px rgba(255,255,255,.72);
+    border: 1px solid rgba(255,255,255,.95); z-index: 2;
+  }
+  .track-point.done {
+    background: #37f0b2; border-color: #baffea;
+    box-shadow: 0 0 9px rgba(55,240,178,.86), 0 0 0 3px rgba(55,240,178,.18);
+  }
+  .track-point.active {
+    background: #ffd166; border-color: #fff0b8;
+    box-shadow: 0 0 10px rgba(255,209,102,.92), 0 0 0 3px rgba(255,209,102,.20);
+  }
+  .progress-points {
+    position: absolute; left: 22px; right: 22px; top: 7px;
+    height: 15px; display: block; margin: 0;
+  }
+  .progress-point {
+    position: absolute; top: 0; transform: translateX(-50%);
+    color: #dcecff; font-size: 10px; font-weight: 700; white-space: nowrap;
+    display: grid; justify-items: center; line-height: 1.05;
+  }
+  .progress-point-label { font-size: 10px; font-weight: 800; }
+  .progress-point-kind { margin-top: 2px; font-size: 8px; font-weight: 500; color: #9ebbd0; }
+  .progress-point.done { color: #66f3be; text-shadow: 0 0 7px rgba(55,240,178,.40); }
+  .progress-point.done .progress-point-kind { color: #66dcae; }
+  .progress-point.active { color: #ffd166; text-shadow: 0 0 8px rgba(255,209,102,.46); }
+  .progress-point.active .progress-point-kind { color: #ffe2a0; }
+  .progress-points.is-empty {
+    height: auto; color: #83bde8; font-size: 12px; padding-top: 0;
+  }
+  @keyframes progressFlow {
+    from { background-position: 0 0, 0 0; }
+    to { background-position: 44px 0, 0 0; }
+  }
+  @keyframes progressSweep {
+    from { right: 100%; opacity: 0; }
+    22%, 72% { opacity: .9; }
+    to { right: -40px; opacity: 0; }
+  }
+
+  /* 无障碍：减少动画 */
+  @media (prefers-reduced-motion: reduce) {
+    .ant-float-group, .ant-float-btn, .ant-float-tooltip, .log-panel, .log-resizer, .assistant-panel {
+      animation: none !important; transition: none !important;
+    }
+    .progress-fill, .progress-fill::after {
+      animation: none !important;
+    }
+  }
+  @media (max-width: 900px) {
+    .ops-dashboard { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .console-layout { grid-template-columns: 1fr; height: auto; overflow-y: auto; }
+    .workspace { grid-template-rows: auto; }
+    .center-workspace, .right-console { grid-template-rows: auto; }
+  }
+  @media (max-height: 820px) and (min-width: 901px) {
+    header { padding-top: 7px; padding-bottom: 7px; }
+    .ops-card { min-height: 48px; padding-top: 7px; padding-bottom: 7px; }
+    .activity-strip { min-height: 26px; padding-top: 5px; padding-bottom: 5px; }
+    .console-layout { gap: 10px; padding: 10px; }
+    .workspace, .center-workspace, .right-console { gap: 10px; }
+    .workspace { grid-template-rows: minmax(245px, 1.02fr) minmax(220px, .98fr); }
+    .center-workspace { grid-template-rows: minmax(300px, 1fr) minmax(210px, .9fr); }
+    .stage-header { min-height: 36px; padding-top: 7px; padding-bottom: 7px; }
+    .video-surface { min-height: 205px; }
+    .detection-grid { padding: 10px; gap: 10px; }
+    .water-panel, .audio-panel { padding: 10px; }
+    .water-visual-frame { min-height: 132px; }
+    .audio-wave { height: 116px; }
+    .dog-status-grid { padding: 14px; gap: 8px; }
+    .dog-metric { min-height: 56px; }
+    .command-body { padding: 14px; }
+    .command-card .cmd-input { min-height: 96px; }
+    .transcript-box { min-height: 64px; }
+  }
+  @media (max-width: 560px) {
+    .ops-dashboard { grid-template-columns: 1fr; }
+    .activity-strip { padding: 9px 14px; }
+    .control-actions { width: 100%; justify-content: flex-end; }
+    header { padding: 10px 14px; }
+    header h1 { font-size: 17px; }
+    .console-layout { padding: 10px; gap: 10px; }
+    .right-console, .center-workspace, .workspace { gap: 10px; }
+    .detection-grid, .dog-status-grid { grid-template-columns: 1fr; }
+    .water-content { grid-template-columns: 1fr; }
+    .task-legend { grid-template-columns: 1fr; }
+  }
+
+  /* ==================== 迁移新增：取点定位 + 远程遥控 样式（纯新增，不覆盖上方任何原有规则） ==================== */
+  /* 排版：遥控卡片进入右栏后，右栏分三行（机器人状态 / 遥操机器狗 / 语音交互与指令输入），
+     行高规则与系统B frontend 的 .right-console 一致：minmax(116px,auto) minmax(202px,auto) minmax(0,1fr)，
+     这里第一行用 auto 以保留系统A机器人状态卡的原有尺寸。 */
+  .right-console { grid-template-rows: auto minmax(202px, auto) minmax(0, 1fr); }
+
+  /* --- 以下 .picker-* / .map-picker-* 样式逐行取自系统B frontend/index.html（第858-978行），未做任何改动 --- */
+  .picker-open-btn {
+    min-width: 92px;
+    color: #031c2c;
+    border-color: rgba(55,240,178,.72);
+    background: linear-gradient(180deg, #73f7c5, #37d79d);
+    font-weight: 800;
+  }
+  .map-picker-modal[hidden] { display: none; }
+  .map-picker-modal {
+    position: fixed; inset: 0; z-index: 3000;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px; background: rgba(1, 8, 18, .78);
+    backdrop-filter: blur(3px);
+  }
+  .map-picker-dialog {
+    width: 92vw; height: 88vh; max-width: 1680px; max-height: 980px;
+    display: grid; grid-template-rows: auto minmax(0, 1fr);
+    border: 1px solid rgba(0, 190, 255, .52); border-radius: 8px;
+    background: linear-gradient(180deg, rgba(8, 41, 84, .98), rgba(5, 22, 48, .99));
+    box-shadow: 0 24px 80px rgba(0,0,0,.48), inset 0 0 24px rgba(0, 170, 255, .1);
+    overflow: hidden;
+  }
+  .map-picker-header {
+    min-height: 48px; padding: 10px 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    border-bottom: 1px solid rgba(0, 190, 255, .34);
+  }
+  .map-picker-title { color: #e6f7ff; font-size: 16px; font-weight: 800; white-space: nowrap; }
+  .map-picker-header-controls {
+    display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; flex-wrap: wrap;
+    color: #b9e8ff; font-size: 12px;
+  }
+  .map-picker-header-controls label {
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .map-picker-header-controls select {
+    height: 28px; max-width: 130px; padding: 0 8px;
+    border: 1px solid rgba(0, 190, 255, .38); border-radius: 6px;
+    background: rgba(9, 42, 84, .82); color: #dcecff; font-size: 12px;
+  }
+  .map-picker-mapid {
+    min-width: 76px; padding: 5px 8px; border: 1px solid rgba(0, 190, 255, .28); border-radius: 6px;
+    background: rgba(4, 19, 42, .56); color: #8fc6f0;
+  }
+  .map-picker-mapid strong { color: #e6f7ff; }
+  .map-picker-close {
+    width: 30px; height: 30px; border-radius: 6px;
+    border: 1px solid rgba(0, 190, 255, .34); background: rgba(9, 42, 84, .72);
+    color: #dcecff; font-size: 18px; line-height: 1; cursor: pointer;
+  }
+  .map-picker-body {
+    min-height: 0; display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(330px, 380px);
+    gap: 10px; padding: 10px; overflow: hidden;
+  }
+  .map-picker-toolbar, .map-picker-results {
+    min-width: 0; border: 1px solid rgba(0, 190, 255, .34); border-radius: 8px;
+    background: rgba(4, 19, 42, .62);
+  }
+  .map-picker-toolbar {
+    padding: 10px; display: grid; align-content: start; gap: 8px;
+  }
+  .picker-tool-btn {
+    min-height: 36px; width: 100%; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid rgba(0, 190, 255, .38);
+    background: rgba(9, 42, 84, .72); color: #dcecff;
+    font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+  .picker-tool-btn.active {
+    border-color: #21c9ff; color: #ffffff; background: rgba(33,201,255,.2);
+    box-shadow: 0 0 0 1px rgba(255,255,255,.12) inset;
+  }
+  .picker-tool-btn:not(:disabled):hover { filter: brightness(1.08); }
+  #pickerPoseBtn { padding-inline: 3px; }
+  .picker-tool-btn:disabled, .map-picker-close:disabled { cursor: not-allowed; opacity: .65; }
+  .map-picker-canvas-wrap {
+    position: relative; min-width: 0; min-height: 0;
+    border: 1px solid rgba(0, 190, 255, .40); border-radius: 8px;
+    background: rgba(6, 31, 66, .92); overflow: hidden; cursor: grab;
+  }
+  .map-picker-canvas-wrap.pick-mode { cursor: crosshair; }
+  #pickerCanvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+  }
+  .map-picker-results {
+    padding: 12px; display: grid; grid-template-rows: auto auto minmax(72px, 1fr) auto; gap: 10px;
+    min-height: 0; overflow-y: auto;
+  }
+  .picker-result-title { color: #e6f7ff; font-size: 14px; font-weight: 800; }
+  #pickerRobotMap { float: right; font-size: 12px; font-weight: 500; line-height: 20px; }
+  .picker-waypoints { display: grid; gap: 6px; }
+  .picker-waypoints label { color: #b9e8ff; font-size: 12px; }
+  #pickerStatus { color: #b9e8ff; font-size: 12px; min-height: 1.5em; overflow-wrap: anywhere; }
+  #pickerSavedPoints, #pickerResultPosZ {
+    min-width: 0; width: 100%; padding: 4px 6px; border-radius: 6px;
+    border: 1px solid rgba(0, 190, 255, .38);
+    color: #e6f7ff; background: #092a54; font: inherit;
+  }
+  #pickerSavedPoints { font-size: 13px; font-variant-numeric: tabular-nums; }
+  #pickerSavedPoints option { padding: 3px 4px; }
+  #pickerSavedPoints:disabled, #pickerResultPosZ:disabled { opacity: .65; }
+  .picker-result-grid {
+    min-height: 0; overflow-y: auto; display: grid; gap: 7px; align-content: start;
+  }
+  .picker-result-row {
+    display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; align-items: center;
+    min-height: 30px; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid rgba(0, 190, 255, .22); background: rgba(7, 31, 67, .48);
+  }
+  .picker-result-row label { color: #8fc6f0; font-size: 12px; white-space: nowrap; }
+  .picker-z-row { min-height: 42px; }
+  .picker-result-row strong {
+    color: #e6f7ff; font-size: 13px; line-height: 1.2;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .picker-result-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .picker-action-btn {
+    min-height: 36px; padding: 7px 10px; border-radius: 6px;
+    border: 1px solid rgba(0, 190, 255, .38);
+    background: rgba(9, 42, 84, .72); color: #dcecff;
+    font-size: 13px; font-weight: 800; cursor: pointer;
+  }
+  .picker-action-btn.primary {
+    border-color: rgba(55,240,178,.74); color: #031c2c;
+    background: linear-gradient(180deg, #73f7c5, #37d79d);
+    box-shadow: 0 6px 16px rgba(26, 215, 153, .22);
+  }
+  .picker-action-btn.init {
+    border-color: rgba(33,201,255,.74);
+    color: #04213a; background: linear-gradient(180deg, #9ee7ff, #45c9f4);
+    box-shadow: 0 6px 16px rgba(33, 201, 255, .20);
+  }
+  #pickerNavHint, #cancelPickerBtn { grid-column: 1 / -1; }
+  #pickerNavHint { font-size: 12px; line-height: 1.45; }
+  .picker-navigation-live:not([hidden]) {
+    display: flex; flex: 1 0 100%; align-items: center; justify-content: space-between; gap: 8px;
+    color: #ffd166; font-size: 13px; line-height: 1.45;
+  }
+  #cancelNavigationBtn { flex: none; padding-inline: 18px; }
+  #pickerResultReady { white-space: normal; overflow-wrap: anywhere; }
+  .picker-side {
+    display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px;
+    min-height: 0; min-width: 0;
+  }
+  .picker-side [hidden] { display: none !important; }
+  .picker-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .picker-tabs button[aria-pressed="true"] {
+    background: #10466e; color: #e9faff; border-color: #34d0ff;
+    box-shadow: inset 0 -2px #34d0ff;
+  }
+  .picker-route-panel {
+    display: grid; min-width: 0; min-height: 0; overflow-y: auto;
+    grid-template-rows: auto auto auto minmax(88px, 1fr) auto auto auto auto;
+    align-content: start; gap: 8px; padding: 10px;
+    border: 1px solid rgba(0,190,255,.34); background: rgba(4,19,42,.62); border-radius: 8px;
+    color: #cfecff; font-size: 13px;
+  }
+  .picker-route-row { display: grid; grid-template-columns: minmax(0,1fr) 76px; gap: 6px; align-items: center; }
+  .picker-route-name { grid-template-columns: auto minmax(0,1fr); }
+  .picker-route-row label, .picker-route-steps label { color: #9ccfff; font-size: 12px; }
+  .picker-route-panel select, .picker-route-panel input {
+    min-width: 0; width: 100%; padding: 6px; background: #092a54; color: #e6f7ff;
+    border: 1px solid rgba(0,190,255,.4); border-radius: 5px; font: inherit;
+  }
+  .picker-route-panel select:focus, .picker-route-panel input:focus { outline: 1px solid #34d0ff; }
+  .picker-route-panel .picker-action-btn { padding-inline: 5px; }
+  .picker-route-steps { min-height: 0; display: grid; grid-template-rows: auto minmax(0,1fr); gap: 4px; }
+  #routeSteps { height: 100%; padding: 3px; font-variant-numeric: tabular-nums; }
+  #routeSteps option { padding: 5px; border-radius: 4px; }
+  #routeSteps option:checked { color: #071f37; background: linear-gradient(#7cdfff,#7cdfff); }
+  .picker-route-tools { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+  #deleteRouteBtn:not(:disabled) { color: #ffb6b6; border-color: #b56772; }
+  #pickerRouteHint, #pickerRouteStatus {
+    font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; min-height: 1.45em;
+  }
+  #routeLegend {
+    pointer-events: none; position: absolute; left: 8px; bottom: 8px; right: 8px; text-align: center;
+    font-size: 12px; line-height: 1.5; padding: 5px 8px; border-radius: 5px;
+    background: rgba(3,23,48,.92); color: #e4f4ff;
+  }
+  #routeLegend b { color: #ffd378; margin-right: 8px; }
+  @media (max-height: 820px) {
+    .map-picker-modal { padding: 12px; }
+    .map-picker-dialog { height: calc(100vh - 24px); }
+    .map-picker-results { padding: 8px; gap: 6px; }
+    .picker-route-panel { gap: 6px; padding: 8px; }
+    .picker-result-actions, .picker-waypoints, .picker-result-grid { gap: 4px; }
+    .picker-action-btn { min-height: 30px; padding-block: 4px; }
+    #pickerSavedPoints { height: 56px; font-size: 13px; }
+    .picker-result-row { padding-block: 3px; }
+  }
+  .picker-action-btn:disabled {
+    cursor: not-allowed; border-color: rgba(142,199,244,.24); color: #7597b7;
+    background: rgba(9, 42, 84, .36); box-shadow: none;
+  }
+  /* 排版适配：遥控卡片进入右栏后，“语音交互与指令输入”卡片变矮（278px），
+     与系统B一致让卡片内部可滚动，保证“发送任务 / 预定任务”始终可达。
+     仅追加这两条属性，上方系统A原有的 .command-card 规则一律未改。 */
+  .command-card .control-panel { min-height: 0; overflow-y: auto; }
+
+  .teleop-card { min-height: 202px; }
+  .teleop-body {
+    padding: 10px 12px; display: grid; gap: 8px;
+    background: rgba(5, 24, 52, .42);
+  }
+  .teleop-topline {
+    display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center;
+  }
+  .teleop-status {
+    min-height: 32px; display: flex; align-items: center; padding: 7px 10px;
+    border: 1px solid rgba(0, 190, 255, .28); border-radius: 7px;
+    background: rgba(4, 19, 42, .58); color: #b9e8ff; font-size: 13px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .teleop-pad {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  }
+  .teleop-actions {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px;
+  }
+  .teleop-btn {
+    min-height: 34px; padding: 5px 7px; border-radius: 6px;
+    border: 1px solid rgba(0, 190, 255, .38);
+    background: rgba(9, 42, 84, .72); color: #dcecff;
+    font-size: 13px; font-weight: 800; cursor: pointer;
+    white-space: nowrap; user-select: none; touch-action: manipulation;
+  }
+  .teleop-btn.primary {
+    border-color: rgba(55,240,178,.74);
+    color: #031c2c; background: linear-gradient(180deg, #73f7c5, #37d79d);
+  }
+  .teleop-btn.warn {
+    border-color: rgba(255, 190, 80, .62);
+    color: #3a2100; background: linear-gradient(180deg, #ffd38a, #ffb020);
+  }
+  .teleop-btn.danger {
+    border-color: rgba(255, 116, 116, .72);
+    color: #fff; background: linear-gradient(180deg, #ef5f5f, #c92d2d);
+  }
+  .teleop-btn:active, .teleop-btn.holding { transform: translateY(1px); filter: brightness(1.12); }
+  @media (max-width: 900px) {
+    /* 与系统B frontend 的取点地图响应式规则一致 */
+    .map-picker-modal { padding: 10px; align-items: stretch; }
+    .map-picker-dialog { width: 100%; height: 100%; }
+    .map-picker-body {
+      grid-template-columns: 96px minmax(0, 1fr);
+      grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+    }
+    .picker-side { grid-column: 1 / -1; }
+    .map-picker-results { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+    .picker-route-panel { grid-template-rows: auto auto auto 112px auto auto auto auto; }
+    .map-picker-results > * { flex: none; }
+    .picker-result-grid { overflow: visible; }
+    .map-picker-toolbar { min-height: 0; overflow: auto; padding: 6px; gap: 4px; }
+    .picker-tool-btn { min-height: 30px; padding-block: 4px; }
+    .map-picker-header { padding: 6px 8px; }
+    .map-picker-header-controls { gap: 4px; }
+  }
+  @media (max-width: 520px) {
+    .map-picker-modal { padding: 4px; }
+    .map-picker-body { padding: 5px; gap: 5px; grid-template-columns: 86px minmax(0, 1fr); }
+    .map-picker-title { display: none; }
+    .map-picker-header-controls { width: 100%; justify-content: space-between; }
+    .map-picker-header-controls select { max-width: 110px; }
+    #pickerSavedPoints { font-size: 12px; }
+    .picker-route-panel { font-size: 12px; }
+    #routeLegend { font-size: 11px; bottom: 3px; left: 3px; right: 3px; padding: 2px; }
+  }
+  /* ==================== 迁移新增样式结束 ==================== */
+  .public-view .command-card, .public-view .teleop-card,
+  .public-view #openMapPickerBtn, .public-view #floatToolGroup,
+  .public-view #mapPickerModal { display: none !important; }
+  .operator-view .teleop-card, .operator-view #openMapPickerBtn { display: none !important; }
+  .account-bar { margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 13px; }
+  .account-bar a { color: #8ecaff; }
+  .account-bar button { color: #fff; background: #28435e; border: 1px solid #476078; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  .report-actions select { max-width: 100%; padding: 7px; }
+  .right-console { grid-template-rows: auto auto auto minmax(300px, 1fr); overflow-y: auto; align-content: start; }
+</style>
+<link rel="stylesheet" href="/static/workspace.css?v=20261120-3">
+<link rel="stylesheet" href="/static/gas-monitor.css?v=2">
+<link rel="stylesheet" href="/static/acoustic-camera.css?v=7">
+<link rel="stylesheet" href="/static/camera.css?v=20261120-3">
+</head>
+<body>
+
+<header>
+  <div class="status-dot" id="statusDot"></div>
+  <h1>🤖 水务智能巡检机器人系统</h1>
+  <span class="conn-text" id="connText">未连接</span>
+<div class="ant-float-group" id="floatToolGroup" aria-label="页面快捷工具">
+  <button class="ant-float-btn" id="floatFeatureBtn" type="button" aria-label="待定功能">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="4" y="4" width="6" height="6" rx="1"></rect>
+      <rect x="14" y="4" width="6" height="6" rx="1"></rect>
+      <rect x="4" y="14" width="6" height="6" rx="1"></rect>
+      <rect x="14" y="14" width="6" height="6" rx="1"></rect>
+    </svg>
+    <span class="ant-float-tooltip" role="tooltip">待定功能</span>
+  </button>
+  <button class="ant-float-btn" id="floatLogBtn" type="button" aria-label="任务实时输出" aria-expanded="false" aria-controls="logPanel">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+      <path d="M7 9l3 3-3 3"></path>
+      <path d="M13 15h4"></path>
+    </svg>
+    <span class="ant-float-tooltip" role="tooltip">任务实时输出</span>
+    <span class="ant-float-badge" id="logUnreadBadge" hidden>0</span>
+  </button>
+</div>
+</header>
+
+<nav class="workspace-nav" role="tablist" aria-label="工作区">
+<button type="button" id="tab-overview" class="workspace-tab" role="tab" aria-controls="page-overview" aria-selected="true" tabindex="0" data-page="overview"><span class="nav-index">01</span>巡检总览</button>
+<button type="button" id="tab-tasks" class="workspace-tab" role="tab" aria-controls="page-tasks" aria-selected="false" tabindex="-1" data-page="tasks"><span class="nav-index">02</span>任务中心</button>
+<button type="button" id="tab-robot" class="workspace-tab" role="tab" aria-controls="page-robot" aria-selected="false" tabindex="-1" data-page="robot"><span class="nav-index">03</span>机器人操作</button>
+<button type="button" id="tab-megaphone" class="workspace-tab" role="tab" aria-controls="page-megaphone" aria-selected="false" tabindex="-1" data-page="megaphone"><span class="nav-index">04</span>喊话器</button>
+<button type="button" id="tab-detection" class="workspace-tab" role="tab" aria-controls="page-detection" aria-selected="false" tabindex="-1" data-page="detection"><span class="nav-index">05</span>检测任务</button>
+<button type="button" id="tab-acoustic" class="workspace-tab" role="tab" aria-controls="page-acoustic" aria-selected="false" tabindex="-1" data-page="acoustic"><span class="nav-index">06</span>声纹相机</button>
+<button type="button" id="tab-gas" class="workspace-tab" role="tab" aria-controls="page-gas" aria-selected="false" tabindex="-1" data-page="gas"><span class="nav-index">07</span>气体监测</button>
+</nav>
+
+
+<section class="ops-dashboard" aria-label="运行概览">
+  <div class="ops-card">
+    <div class="ops-label">后端连接</div>
+    <div class="ops-value muted" id="overviewConn">未连接</div>
+  </div>
+  <div class="ops-card">
+    <div class="ops-label">当前任务</div>
+    <div class="ops-value muted" id="overviewTask">等待任务</div>
+  </div>
+  <div class="ops-card">
+    <div class="ops-label">执行阶段</div>
+    <div class="ops-value muted" id="overviewStep">空闲</div>
+  </div>
+  <div class="ops-card">
+    <div class="ops-label">最近输出</div>
+    <div class="ops-value muted" id="overviewLastLog">暂无日志</div>
+  </div>
+</section>
+
+<div class="activity-strip" aria-live="polite">
+  <span class="activity-dot" id="activityDot"></span>
+  <span id="activityText"><strong>系统待命</strong>，等待任务下发。</span>
+</div>
+
+<div class="main app-main" id="main">
+<div class="page-stack"><section class="workspace-page" id="page-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+  <div class="overview-cameras" aria-label="现场视频">
+    <article class="stage-card overview-camera">
+      <div class="stage-header">
+        <h2 class="stage-title" id="primaryCameraLabel">双光谱云台 · 可见光</h2>
+        <button class="view-btn" id="browserCameraTestBtn" type="button" hidden>启用测试相机</button>
+      </div>
+      <div class="video-surface">
+        <span class="video-status" id="cameraStatusText">等待视频流</span>
+        <video class="camera-feed-video" id="cameraFeedVideo" autoplay muted playsinline></video>
+        <img class="camera-feed-img" id="cameraFeedImg" alt="云台主通道实时画面">
+        <div class="video-placeholder" id="cameraPlaceholder"><strong>等待主通道画面</strong></div>
+      </div>
+    </article>
+    <article class="stage-card overview-camera">
+      <div class="stage-header"><h2 class="stage-title">双光谱云台 · 红外</h2></div>
+      <div class="video-surface">
+        <span class="video-status" id="thermalCameraStatusText">等待视频配置</span>
+        <img class="camera-feed-img" id="thermalCameraFeedImg" alt="云台红外实时画面">
+        <div class="video-placeholder" id="thermalCameraPlaceholder"><strong>等待红外画面</strong></div>
+      </div>
+    </article>
+    <article class="stage-card overview-camera">
+      <div class="stage-header">
+        <h2 class="stage-title">声纹相机</h2>
+        <button class="view-btn" type="button" data-go-page="acoustic">声学详情</button>
+      </div>
+      <div class="video-surface overview-acoustic-video" id="homeAcousticVideoMount"></div>
+    </article>
+  </div>
+  <div class="overview-details">
+    <article class="stage-card overview-acoustic">
+      <div class="stage-header">
+        <h2 class="stage-title">放电检测</h2>
+        <strong id="homeAcoustic" title="声学巡检摘要">等待相机上报</strong>
+      </div>
+      <div class="overview-charts">
+        <figure><figcaption>PRPD 相位图谱</figcaption><canvas id="homeAcousticChart" aria-label="实时放电相位图谱"></canvas></figure>
+        <figure><figcaption>实时频谱</figcaption><canvas id="homeSpectrumChart" aria-label="声纹相机实时频谱"></canvas></figure>
+      </div>
+    </article>
+    <article class="stage-card overview-results">
+      <div class="stage-header"><h2 class="stage-title">设备与检测</h2></div>
+      <div class="overview-result-grid">
+        <button type="button" class="result-link overview-water" data-go-page="detection">
+          <span class="result-title-label">积水识别 <span aria-hidden="true">↗</span></span>
+          <strong id="homeWater">待检测</strong>
+          <span class="overview-water-frame">
+            <span id="homeWaterImageHint">暂无检测图</span>
+            <img id="homeWaterImage" alt="最近一次积水检测结果图" hidden>
+          </span>
+        </button>
+        <button type="button" class="result-link" data-go-page="gas">
+          <span class="result-title-label">气体监测 <span aria-hidden="true">↗</span></span>
+          <strong id="homeGas">等待检测仪</strong><small id="homeGasTime"></small>
+        </button>
+        <button type="button" class="result-link" data-go-page="megaphone">
+          <span class="result-title-label">喊话器 <span aria-hidden="true">↗</span></span>
+          <strong id="homeMegaphone">正在读取设备状态…</strong>
+        </button>
+      </div>
+    </article>
+    <div class="overview-telemetry">
+      <article class="stage-card overview-map">
+        <div class="stage-header">
+          <h2 class="stage-title">位置地图</h2>
+          <span class="robot-status" id="robotStatus">未连接</span>
+          <details class="overview-map-menu">
+            <summary class="view-btn">设置</summary>
+            <div class="map-controls">
+              <label>显示地图 <select id="floorSelect" aria-label="显示地图"></select></label>
+              <label><input type="checkbox" id="robotToggle"> 实时定位</label>
+              <button class="view-btn active" type="button" data-view="15">15m</button>
+              <button class="view-btn" type="button" data-view="10">10m</button>
+              <button class="view-btn" type="button" data-view="0">全图</button>
+            </div>
+          </details>
+        </div>
+      <div class="map-surface">
+        <div class="map-canvas-wrap" id="mapSurface" aria-label="实时定位地图">
+          <canvas id="mapCanvas"></canvas>
+          <canvas id="robotOverlay"></canvas>
+        </div>
+        <div class="patrol-progress" aria-label="巡检进度">
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+            <div class="progress-track-points" id="progressTrackPoints" aria-hidden="true"></div>
+            <span class="progress-percent" id="progressPercent">0%</span>
+          </div>
+          <div class="progress-points" id="progressPoints"></div>
+        </div>
+      </div>
+      </article>
+      <article class="stage-card dog-status-card">
+        <div class="stage-header"><h2 class="stage-title">机器人状态</h2></div>
+      <div class="dog-status-grid">
+        <div class="dog-metric"><label>电量</label><strong id="dogBattery">待查询</strong></div>
+        <div class="dog-metric"><label>运动状态</label><strong id="dogMotion">待查询</strong></div>
+        <div class="dog-metric"><label>定位状态</label><strong id="dogLocation">待查询</strong></div>
+        <div class="dog-metric"><label>当前坐标</label><strong id="dogCoord">待查询</strong></div>
+      </div>
+      </article>
+    </div>
+  </div>
+</section><section class="workspace-page" id="page-detection" role="tabpanel" aria-labelledby="tab-detection" tabindex="0" hidden>
+<div class="page-heading"><div><p class="page-eyebrow">水务巡检 · 检测工作台</p><h2>检测任务</h2><p>查看积水识别结果与调整云台视角</p></div><button type="button" class="view-btn" data-go-page="overview">返回巡检总览</button></div>
+<div class="home-detection"><article class="stage-card detection-card">
+      <div class="stage-header">
+        <span class="stage-title">检测任务</span>
+        <button class="view-btn" id="captureWaterBtn" type="button">取稳定帧并检测积水</button>
+      </div>
+      <div class="detection-grid">
+        <section class="water-panel">
+          <div class="stage-title">积水检测</div>
+          <div class="water-content">
+            <div class="water-visual-frame">
+              <span class="water-image-hint" id="waterImageHint">暂无检测图</span>
+              <img class="water-overlay-img" id="waterOverlayImg" alt="积水检测结果图" hidden>
+            </div>
+          </div>
+          <div class="water-text-output" id="waterTextOutput">文字结果：待检测</div>
+        </section>
+        <section class="audio-panel ptz-panel">
+          <div class="ptz-panel-body">
+          <div class="stage-title" id="ptzLiveTitle">实时画面 · 可见光</div>
+          <div class="water-visual-frame ptz-live-frame">
+            <span class="video-status" id="ptzLiveStatus">等待实时画面</span>
+            <img class="water-overlay-img" id="ptzLiveImg" alt="当前控制镜头的实时画面">
+            <video class="camera-feed-video" id="ptzLiveVideo" autoplay muted playsinline></video>
+            <div class="video-placeholder" id="ptzLivePlaceholder">
+              <strong>等待实时画面</strong>
+              <span>连接后可边看画面边调整视角</span>
+            </div>
+          </div>
+          <div class="ptz-tabs">
+            <span class="stage-title">云台控制</span>
+            <button type="button" data-go-page="acoustic">声纹相机</button>
+            <button id="ptzReconnectBtn" class="ptz-reconnect" type="button" role="button" title="重新连接云台控制">重连</button>
+          </div>
+          <div class="ptz-view">
+            <div class="ptz-controls">
+              <div class="ptz-directions" aria-label="云台方向">
+                <button class="ptz-button" type="button" data-ptz-action="up_left" aria-label="向左上" title="向左上" disabled>↖</button>
+                <button class="ptz-button" type="button" data-ptz-action="up" aria-label="向上" title="向上" disabled>↑</button>
+                <button class="ptz-button" type="button" data-ptz-action="up_right" aria-label="向右上" title="向右上" disabled>↗</button>
+                <button class="ptz-button" type="button" data-ptz-action="left" aria-label="向左" title="向左" disabled>←</button>
+                <button class="ptz-button ptz-stop" id="ptzStopBtn" type="button" aria-label="停止云台" title="停止转动与变倍" disabled>停止</button>
+                <button class="ptz-button" type="button" data-ptz-action="right" aria-label="向右" title="向右" disabled>→</button>
+                <button class="ptz-button" type="button" data-ptz-action="down_left" aria-label="向左下" title="向左下" disabled>↙</button>
+                <button class="ptz-button" type="button" data-ptz-action="down" aria-label="向下" title="向下" disabled>↓</button>
+                <button class="ptz-button" type="button" data-ptz-action="down_right" aria-label="向右下" title="向右下" disabled>↘</button>
+              </div>
+              <div class="ptz-lens-controls">
+                <select class="ptz-lens" id="ptzLens" aria-label="控制镜头" title="选择变倍和方向控制通道" disabled>
+                  <option value="1">可见光镜头</option>
+                  <option value="2">红外镜头</option>
+                </select>
+                <button class="ptz-button" type="button" data-ptz-action="zoom_in" disabled>变倍 ＋</button>
+                <button class="ptz-button" type="button" data-ptz-action="zoom_out" disabled>变倍 −</button>
+              </div>
+            </div>
+            <label class="ptz-speed" for="ptzSpeed">速度 <input id="ptzSpeed" type="range" min="1" max="60" value="20" disabled><output id="ptzSpeedValue" for="ptzSpeed">20</output></label>
+            <p class="ptz-hint">点按微调，按住调整，松开停止。方向控制会同时改变两路视角。</p>
+            <p class="ptz-message" id="ptzMessage" role="status" aria-live="polite">正在连接云台控制…</p>
+          </div>
+          </div>
+        </section>
+
+      </div>
+    </article></div>
+</section><section class="workspace-page" id="page-tasks" role="tabpanel" aria-labelledby="tab-tasks" tabindex="0" hidden>
+<div class="page-heading"><div><p class="page-eyebrow">水务巡检 · 工作台</p><h2>任务中心</h2><p>下发任务，查看执行过程与巡检报告</p></div><span class="page-tag">操作工作区</span></div>
+<div class="task-workspace"><section class="stage-card command-card">
+      <div class="stage-header">
+        <span class="stage-title">语音交互与指令输入</span>
+        <span class="stage-subtitle">语音或文字下发任务</span>
+      </div>
+      <div class="control-panel">
+        <button class="mic-btn" id="micBtn" title="按一下说话">🎤</button>
+        <div class="transcript-box" id="transcriptBox">
+          <span class="placeholder">语音识别文本会显示在这里</span>
+        </div>
+        <textarea class="cmd-input" id="cmdInput" rows="1"
+          placeholder="点击麦克风说话，或在此直接输入自然语言指令，回车发送..."></textarea>
+        <div class="control-actions">
+          <button class="send-btn" id="sendBtn" disabled>发送任务</button>
+          <select class="preset-select" id="presetSelect" title="选择预定义任务">
+            <option value="">-- 预定义任务 --</option>
+            <optgroup label="巡检">
+              <option value="开始侧门巡检">侧门巡检</option>
+              <option value="开始侧门一楼到二楼巡检">一楼到二楼</option>
+              <option value="开始110内部巡检">110内部巡检</option>
+              <option value="开始104巡检">104巡检</option>
+            </optgroup>
+            <optgroup label="导航">
+              <option value="转向90度">转向90度</option>
+              <option value="查询机器人状态">查状态</option>
+            </optgroup>
+            <optgroup label="检测">
+              <option value="去T1做积水检测">积水检测</option>
+              <option value="去T3做震动检测">震动检测</option>
+              <option value="去T4操作机械臂">机械臂操作</option>
+            </optgroup>
+          </select>
+        </div>
+      </div>
+    </section><article class="assistant-panel stage-card">
+      <div class="panel-title">总结与报告</div>
+      <div class="compact-feed" id="compactFeed">
+        <div class="compact-feed-header">
+          <span>运行事件</span>
+          <span>状态集中展示</span>
+        </div>
+        <div class="compact-feed-body" id="compactFeedBody">
+          <div class="compact-event"><time>--:--:--</time><span>等待连接后端服务。</span></div>
+        </div>
+      </div>
+      <div id="assistantArea">
+        <div class="empty-hint">任务结束后将在这里显示任务总结。</div>
+      </div>
+      <div class="report-actions">
+        <a class="report-btn disabled" id="reportDownloadBtn" href="/api/report/latest.pdf" target="_blank" aria-disabled="true">下载PDF报告</a>
+      </div>
+    </article></div>
+</section><section class="workspace-page" id="page-robot" role="tabpanel" aria-labelledby="tab-robot" tabindex="0" hidden>
+<div class="page-heading"><div><p class="page-eyebrow">水务巡检 · 工作台</p><h2>机器人操作</h2><p>遥控机器狗，设置定位与导航目标</p></div><span class="page-tag">操作工作区</span></div>
+<div class="robot-workspace"><section class="stage-card teleop-card">
+      <div class="stage-header">
+        <span class="stage-title">遥操机器狗</span>
+        <span class="stage-subtitle">按住方向按钮移动，松开停止</span>
+      </div>
+      <div class="teleop-body">
+        <div class="teleop-topline">
+          <div class="teleop-status" id="teleopStatus">当前为真实遥控模式，点击按钮将直接控制机器狗</div>
+        </div>
+        <div class="teleop-actions">
+          <button class="teleop-btn primary" type="button" data-command="16">站立</button>
+          <button class="teleop-btn primary" type="button" data-command="18">开始运动</button>
+          <button class="teleop-btn warn" type="button" data-command="15">趴下</button>
+          <button class="teleop-btn danger" type="button" data-command="13">软急停</button>
+        </div>
+        <div class="teleop-pad" aria-label="遥操方向控制">
+          <button class="teleop-btn" type="button" data-command="3" data-hold="true">左转</button>
+          <button class="teleop-btn" type="button" data-command="1" data-hold="true">前进</button>
+          <button class="teleop-btn" type="button" data-command="4" data-hold="true">右转</button>
+          <button class="teleop-btn" type="button" data-command="11" data-hold="true">左移</button>
+          <button class="teleop-btn warn" type="button" data-command="6">速度清零</button>
+          <button class="teleop-btn" type="button" data-command="12" data-hold="true">右移</button>
+          <span></span>
+          <button class="teleop-btn" type="button" data-command="2" data-hold="true">后退</button>
+          <button class="teleop-btn warn" type="button" data-command="14">停止运动</button>
+        </div>
+      </div>
+    </section><article class="stage-card navigation-card"><div class="stage-header"><span class="stage-title">定位与导航</span></div><div class="navigation-body"><p>在取点地图中选择目标，确认坐标后再开始导航。</p>          <button class="view-btn picker-open-btn" id="openMapPickerBtn" type="button">打开取点地图</button><button type="button" class="teleop-btn" data-go-page="overview">返回总览查看位置</button></div></article></div>
+</section><section class="workspace-page" id="page-megaphone" role="tabpanel" aria-labelledby="tab-megaphone" tabindex="0" hidden>
+<div class="page-heading"><div><p class="page-eyebrow">水务巡检 · 工作台</p><h2>喊话器</h2><p>现场播报、收音、灯光与云台控制</p></div><span class="page-tag">操作工作区</span></div>
+<div class="megaphone-workspace"><section class="stage-card" id="megaphonePanel" aria-label="喊话与警示">
+      <div class="stage-header"><span class="stage-title">喊话与警示</span><span id="megaphoneStatus" role="status">正在读取设备状态…</span></div>
+      <div class="megaphone-body">
+        <div class="megaphone-settings">
+        <div class="device-address">连接地址 <strong id="megaphoneAddress">192.168.144.27:8519</strong></div>
+        <div>实际音量：<strong id="megaphoneActualVolume">--</strong> / 100　设备温度：<strong id="megaphoneTemperature">--</strong> ℃</div>
+        <label>设置音量 <input id="megaphoneVolume" type="range" min="0" max="100" value="30" disabled> <output id="megaphoneVolumeValue">30</output></label>
+        <button id="megaphoneSetVolume" class="teleop-btn" type="button" disabled>设置音量</button>
+        <div class="extra-actions megaphone-shortcuts"><button type="button" data-mega-volume="10">10</button><button type="button" data-mega-volume="30">30</button><button type="button" data-mega-volume="50">50</button><button type="button" data-mega-volume="70">70</button><button type="button" data-mega-volume="90">90</button><button type="button" data-mega-volume="100">100</button></div>
+        </div>
+        <div class="megaphone-compose">
+        <label>播报文字<textarea id="megaphoneText" rows="6" maxlength="200" placeholder="例如：前方有积水，请注意绕行"  disabled></textarea></label>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <label>声音 <select id="megaphoneVoice" disabled><option value="0">男声</option><option value="1">女声</option></select></label>
+          <label><input id="megaphoneLoop" type="checkbox" disabled>循环播报</label>
+          <button id="megaphoneSpeak" class="teleop-btn primary" type="button" disabled>播报</button>
+          <button id="megaphoneStop" class="teleop-btn warn" type="button" disabled>停止播报</button>
+        </div>
+        <small id="megaphoneMessage" role="status">实际音量来自设备上报；播报指令发送后，请现场确认声音。</small>
+        </div>
+      </div>
+    </section><aside class="stage-card megaphone-help"><div class="stage-header"><span class="stage-title">现场播报</span></div><div class="navigation-body"><p>先查看实际音量，按现场需要调整，再输入要播报的话。</p><p>选择循环播报后，需要手动点击“停止播报”结束。</p><p>设备离线时不能发起播报；管理员可操作，其他账号可查看状态。</p></div></aside></div>
+<div class="megaphone-extra">
+<section class="stage-card"><div class="stage-header"><span class="stage-title">实时喊话与现场收音</span></div><div class="megaphone-extra-body">
+  <div class="extra-actions"><button id="megaphoneShout" class="teleop-btn primary" type="button">开始实时喊话</button><button id="megaphoneShoutStop" class="teleop-btn warn" type="button">停止喊话</button><button id="megaphoneRadio" class="teleop-btn" type="button">开始现场收音</button><button id="megaphoneRadioStop" class="teleop-btn warn" type="button">停止收音</button></div>
+  <button id="megaphonePtt" class="teleop-btn primary" type="button">按住说话，松开停止（空格键也可）</button>
+  <div class="extra-actions"><button id="megaphoneMicRefresh" class="teleop-btn" type="button">刷新麦克风</button><button id="megaphoneMicTest" class="teleop-btn" type="button">测试麦克风</button><button id="megaphoneBeep" class="teleop-btn" type="button">发送 1 kHz 测试音</button><button id="megaphoneOpenWindow" class="teleop-btn" type="button">新窗口打开</button></div>
+  <label>麦克风 <select id="megaphoneMic"><option value="">系统默认</option></select></label>
+  <label>编码采样率 <select id="megaphoneRate"><option value="16000">16000 Hz</option><option value="24000">24000 Hz</option><option value="48000">48000 Hz</option><option value="8000">8000 Hz</option></select></label>
+  <label><input id="megaphoneMicClean" type="checkbox"> 环境降噪与自动增益</label>
+  <label>本机收听音量 <input id="megaphonePlayVolume" type="range" min="0" max="100" value="70"> <output id="megaphonePlayVolumeValue">70%</output></label>
+  <div class="megaphone-meter" aria-label="现场声音电平"><span id="megaphoneMeter"></span></div><small id="megaphoneRadioCount">已收 0 帧</small>
+  <small id="megaphoneAudioState" role="status">浏览器需允许麦克风；现场收音由本机扬声器播放。</small>
+</div></section>
+<section class="stage-card"><div class="stage-header"><span class="stage-title">设备内音频文件</span></div><div class="megaphone-extra-body">
+  <button id="megaphoneFilesRefresh" class="teleop-btn" type="button">刷新列表</button><select id="megaphoneFile" aria-label="设备音频文件"><option value="">请选择设备上的文件</option></select>
+  <div class="extra-actions"><button id="megaphoneFilePlay" class="teleop-btn primary" type="button">播放一次</button><button id="megaphoneFileLoop" class="teleop-btn" type="button">循环播放</button><button id="megaphoneFileStop" class="teleop-btn warn" type="button">停止播放</button></div>
+  <label>上传音频 <input id="megaphoneUploadFile" type="file" accept=".mp3,.wav,.flac,.aac,.m4a"></label><button id="megaphoneUpload" class="teleop-btn" type="button">上传到设备</button>
+  <button id="megaphoneFileDelete" class="teleop-btn warn" type="button">删除选中文件</button><small>单个文件最多 10 MB。删除前会再次确认文件名。</small>
+</div></section>
+<section class="stage-card"><div class="stage-header"><span class="stage-title">灯光与警报</span></div><div class="megaphone-extra-body">
+  <div class="extra-actions"><button data-mega-action="alarm" data-on="true" class="teleop-btn">警报开</button><button data-mega-action="alarm" data-on="false" class="teleop-btn warn">警报停</button><button data-mega-action="light" data-kind="on" data-value="true" class="teleop-btn">照明开</button><button data-mega-action="light" data-kind="on" data-value="false" class="teleop-btn warn">照明关</button><button data-mega-action="light" data-kind="flash" data-value="true" class="teleop-btn">爆闪开</button><button data-mega-action="light" data-kind="flash" data-value="false" class="teleop-btn warn">爆闪关</button></div>
+  <label>照明亮度 <input id="megaphoneBrightness" type="range" min="0" max="100" value="30"> <output id="megaphoneBrightnessValue">30</output></label><button id="megaphoneSetBrightness" class="teleop-btn">设置亮度</button>
+  <div class="extra-actions megaphone-shortcuts"><button type="button" data-mega-brightness="10">10%</button><button type="button" data-mega-brightness="30">30%</button><button type="button" data-mega-brightness="50">50%</button><button type="button" data-mega-brightness="80">80%</button><button type="button" data-mega-brightness="100">全亮</button></div>
+  <label>红蓝闪烁模式 <select id="megaphoneRedBlueMode"></select></label><div class="extra-actions"><button id="megaphoneRedBlueOn" class="teleop-btn">开启红蓝</button><button id="megaphoneRedBlueOff" class="teleop-btn warn">关闭红蓝</button></div>
+  <div class="extra-actions"><button id="megaphoneAllOff" class="teleop-btn warn">一键全关</button><button id="megaphoneHardOff" class="teleop-btn warn">逐级关灯诊断</button><button id="megaphoneLightRecover" class="teleop-btn warn">红蓝强制灭灯</button></div><small id="megaphoneLightState">灯光状态尚无记录。</small><small>高编号模式在部分固件上需要断开设备连接约 2 秒才能熄灭。灯光状态只有已下发记录。</small>
+</div></section>
+<section class="stage-card"><div class="stage-header"><span class="stage-title">照明灯与喊话器俯仰</span></div><div class="megaphone-extra-body">
+  <strong>照明灯俯仰</strong>
+  <label>目标角度（−30～70°） <input id="megaphoneLightTilt" type="number" min="-30" max="70" step="1" value="0"></label><button id="megaphoneLightTiltMove" class="teleop-btn">移动照明灯</button>
+  <small id="megaphoneLightTiltState">照明灯尚无角度下发记录。</small>
+  <strong>喊话器俯仰</strong>
+  <button id="megaphonePitchHome" class="teleop-btn" data-mega-pitch-control disabled>回默认角度（0°）</button>
+  <label>目标角度（0～140°） <input id="megaphonePitchTarget" type="number" min="0" max="140" step="1" placeholder="目标角度" data-mega-pitch-control disabled></label>
+  <button id="megaphonePitchMove" class="teleop-btn" data-mega-pitch-control disabled>转到目标角度</button>
+  <small id="megaphonePitchState" role="status">先回默认角度，再设置目标。</small>
+</div></section>
+<section class="stage-card"><div class="stage-header"><span class="stage-title">连接与调试</span></div><div class="megaphone-extra-body">
+  <label>设备 IP <input id="megaphoneConfigIp" type="text" inputmode="decimal" value="192.168.144.27" spellcheck="false"></label>
+  <label>设备控制端口 <input id="megaphoneConfigPort" type="number" min="1024" max="65535" value="8519"></label><button id="megaphoneSaveConfig" class="teleop-btn">保存地址并重新连接</button>
+  <div class="extra-actions"><button id="megaphoneReconnect" class="teleop-btn">重新连接</button><button id="megaphoneDisconnect" class="teleop-btn warn">断开连接</button></div>
+  <label>原始指令 <input id="megaphoneRaw" type="text" placeholder="[89] 或 8D 01 01 01 31" spellcheck="false"></label><label><input id="megaphoneRawHex" type="checkbox"> 十六进制字节</label><button id="megaphoneRawSend" class="teleop-btn">发送原始指令</button>
+  <small>更改设备地址会保存到服务器配置，并重新启动喊话器驱动。原始指令仅供管理员调试设备协议。</small>
+  <div class="extra-actions"><strong>本页操作记录</strong><button id="megaphoneClearLog" class="teleop-btn" type="button">清空</button></div><ol id="megaphoneActionLog" class="megaphone-action-log"></ol>
+</div></section>
+</div>
+</section>
+<section class="workspace-page acoustic-workspace" id="page-acoustic" role="tabpanel" aria-labelledby="tab-acoustic" tabindex="0" hidden>
+  <div class="page-heading"><div><h2>声纹相机</h2><p id="acousticStatus" class="acoustic-status" role="status">等待连接</p></div><button id="acousticRefresh" type="button">重新连接</button></div>
+  <nav class="acoustic-nav" aria-label="声纹相机功能">
+    <button type="button" data-ac-view="live" aria-pressed="true">实时监测</button>
+    <button type="button" data-ac-view="imaging" aria-pressed="false">声学成像</button>
+    <button type="button" data-ac-view="alarms" aria-pressed="false">报警与统计</button>
+    <button type="button" data-ac-view="recording" aria-pressed="false">录制与导出</button>
+    <button type="button" data-ac-view="settings" aria-pressed="false">设备管理</button>
+  </nav>
+  <div data-ac-panel="live">
+    <div class="acoustic-live">
+      <article class="acoustic-card">
+        <h3>实时声学画面</h3>
+        <div id="acousticVideoMount">
+          <div id="acousticVideoStage">
+            <div class="acoustic-media" id="acousticMedia">
+              <video id="acousticVideo" autoplay muted playsinline hidden></video>
+              <img id="acousticFallback" alt="声纹相机实时画面" hidden>
+            </div>
+            <small class="acoustic-status" id="acousticVideoState" role="status">等待视频</small>
+          </div>
+        </div>
+        <div class="acoustic-actions"><button id="acousticPlay" type="button">暂停</button><button id="acousticListen" type="button">现场收声</button><input id="acousticVolume" aria-label="收听音量" type="range" min="0" max="1" step="0.05" value="0.7"><button id="acousticScreenshot" type="button">截图</button><button id="acousticRecord" type="button">本机录像</button><button id="acousticPip" type="button">画中画</button><button id="acousticFull" type="button">全屏</button></div>
+        <div class="acoustic-metrics" id="acousticMetrics"></div>
+      </article>
+      <div class="acoustic-charts" id="acousticCharts"></div>
+    </div>
+    <article class="acoustic-card acoustic-records"><h3>实时报警</h3><div id="acousticLiveAlarms">等待设备报警</div></article>
+  </div>
+  <div class="acoustic-card" id="acousticOperations" hidden>
+    <form id="acousticConnection" hidden>
+      <h3>设备连接</h3>
+      <div class="acoustic-forms"><label>相机 IPv4<input name="host" value="10.21.31.88" required autocomplete="off"></label><label>设备账号<input name="user" value="admin" required autocomplete="off"></label><label>设备密码<input name="password" type="password" autocomplete="new-password"></label></div>
+      <button type="submit">连接并保存</button>
+    </form>
+    <div id="acousticOperationBody">
+      <div class="acoustic-actions"><label>操作<select id="acousticOperation"></select></label></div>
+      <p id="acousticOperationHelp" class="acoustic-status"></p>
+      <form id="acousticActionForm">
+        <div class="acoustic-forms" id="acousticParams"></div>
+        <div class="acoustic-actions"><button id="acousticRun" type="submit">执行</button><button id="acousticExport" type="button" hidden>导出结果</button><button id="acousticReadStrategy" type="button" hidden>载入当前策略</button><label id="acousticImportLabel" hidden>载入策略 JSON<input id="acousticImport" type="file" accept=".json,application/json"></label></div>
+      </form>
+      <form id="acousticFirmware" hidden><p>选择设备型号匹配的厂家固件。上传后在「确认或取消升级」中继续。</p><label>固件包<input type="file" accept=".gz,.tar.gz" required></label><button type="submit">上传固件</button></form>
+      <div id="acousticResult" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+<section class="workspace-page gas-workspace" id="page-gas" role="tabpanel" aria-labelledby="tab-gas" tabindex="0" hidden>
+  <div class="page-heading">
+    <div><h2>气体监测</h2><p id="gasStatus" class="gas-status" role="status">等待读取状态</p></div>
+    <span id="gasTime" class="gas-muted"></span>
+  </div>
+  <p id="gasDemo" class="gas-notice" hidden>演示模式 · 数值为模拟读数，适合检查页面。</p>
+  <div id="gasChannels" class="gas-grid" aria-label="检测仪通道"></div>
+  <section class="gas-card">
+    <header class="gas-row">
+      <h3>实时趋势</h3>
+      <label>通道<select id="gasTrendChannel"></select></label>
+    </header>
+    <canvas id="gasLiveChart" class="gas-chart" aria-label="最近气体浓度趋势"></canvas>
+  </section>
+  <section class="gas-card">
+    <h3>历史与报警</h3>
+    <form id="gasHistory" class="gas-row gas-controls">
+      <label>记录<select id="gasHistoryKind"><option value="history">采样记录</option><option value="alarms">报警事件</option></select></label>
+      <label>通道<select id="gasHistoryChannel"><option value="">全部通道</option></select></label>
+      <label>开始<input id="gasStart" type="datetime-local"></label>
+      <label>结束<input id="gasEnd" type="datetime-local"></label>
+      <button class="view-btn" type="submit">查询</button>
+      <button class="view-btn" type="button" id="gasExport">导出 CSV</button>
+    </form>
+    <p id="gasHistoryStatus" class="gas-muted" role="status">选择条件后查询。</p>
+    <canvas id="gasHistoryChart" class="gas-chart" aria-label="历史气体浓度趋势" hidden></canvas>
+    <div class="gas-table" id="gasTable"></div>
+  </section>
+  <details id="gasSettings" class="gas-card" hidden>
+    <summary>设备连接设置</summary>
+    <form id="gasConfig" class="gas-row gas-controls">
+      <label>采集模式<select name="mode"><option value="disabled">停用</option><option value="live">真机采集</option><option value="demo">演示</option></select></label>
+      <label>串口<input name="port" list="gasPorts" maxlength="180" placeholder="如 COM3 或 /dev/serial/by-id/…"><datalist id="gasPorts"></datalist></label>
+      <label>波特率<select name="baud"><option value="1200">1200</option><option value="2400">2400</option><option value="4800">4800</option><option value="9600">9600</option><option value="19200">19200</option><option value="38400">38400</option><option value="57600">57600</option><option value="115200">115200</option></select></label>
+      <label>从站地址<input name="address" type="number" min="1" max="247" value="1" required></label>
+      <button class="view-btn" type="button" id="gasScan">刷新串口</button>
+      <button class="view-btn" type="submit">保存设置</button>
+    </form>
+    <p id="gasSettingsStatus" class="gas-muted" role="status"></p>
+  </details>
+</section>
+</div>
+  <div class="log-resizer" id="logResizer" role="separator" aria-label="调整任务实时输出面板宽度" aria-orientation="vertical" title="拖动调整宽度，双击恢复默认宽度"></div>
+  <aside class="log-panel" id="logPanel" aria-hidden="true">
+    <div class="log-panel-header">
+      <div class="log-panel-title">
+        <span class="log-live-dot"></span>
+        <span>任务实时输出</span>
+      </div>
+      <div class="log-panel-actions">
+        <button class="log-panel-action" id="clearLogBtn" type="button">清空</button>
+        <button class="log-panel-action close" id="logCollapseBtn" type="button" aria-label="收起面板">×</button>
+      </div>
+    </div>
+    <div class="terminal" id="terminal">
+      <div class="empty-hint">尚无任务输出</div>
+    </div>
+  </aside>
+</div>
+
+<!-- ==================== 迁移新增：取点地图弹窗（系统B frontend/index.html 第1428-1474行逐行照搬） ==================== -->
+<div class="map-picker-modal" id="pickerModal" role="dialog" aria-modal="true" aria-labelledby="pickerModalTitle" hidden>
+  <div class="map-picker-dialog">
+    <div class="map-picker-header">
+      <div class="map-picker-title" id="pickerModalTitle">地图打点</div>
+      <div class="map-picker-header-controls">
+        <label>切换地图
+          <select id="pickerFloorSelect" aria-label="切换地图"></select>
+        </label>
+        <span class="map-picker-mapid">所选 MapID <strong id="pickerHeaderMapId">--</strong></span>
+        <button class="map-picker-close" id="closePickerBtn" type="button" aria-label="关闭取点地图">×</button>
+      </div>
+      <div class="picker-navigation-live" hidden>
+        <span id="pickerNavProgress" role="status"></span>
+        <button type="button" class="teleop-btn danger" id="cancelNavigationBtn" disabled>取消导航</button>
+      </div>
+    </div>
+    <div class="map-picker-body">
+      <div class="map-picker-toolbar" aria-label="地图取点工具栏">
+        <button class="picker-tool-btn active" id="pickerBrowseBtn" type="button" data-picker-mode="browse">浏览</button>
+        <button class="picker-tool-btn" id="pickerPickBtn" type="button" data-picker-mode="pick">取点</button>
+        <button class="picker-tool-btn" id="pickerPoseBtn" type="button" disabled title="使用本楼层机器狗的实时定位">取当前位置</button>
+        <button class="picker-tool-btn" id="fitPickerBtn" type="button">适应</button>
+        <button class="picker-tool-btn" id="clearPickerBtn" type="button">清除</button>
+        <button class="picker-tool-btn" id="checkNavBtn" type="button" title="只读取导航任务和速度，不发送移动指令">检查状态</button>
+      </div>
+      <div class="map-picker-canvas-wrap" id="pickerCanvasWrap" aria-label="大地图取点区域">
+        <canvas id="pickerCanvas"></canvas>
+        <div id="routeLegend" hidden><b>数字为顺序 · P 为点位</b>连线仅示意先后顺序，实际路径由机器狗自主规划</div>
+      </div>
+      <div class="picker-side">
+        <div class="picker-tabs" aria-label="地图操作">
+          <button type="button" class="picker-action-btn" id="pickerPointsTab" aria-pressed="true" aria-controls="pickerPointsPanel">点位</button>
+          <button type="button" class="picker-action-btn" id="pickerRoutesTab" aria-pressed="false" aria-controls="pickerRoutesPanel">路线</button>
+        </div>
+      <section class="map-picker-results" id="pickerPointsPanel">
+        <div class="picker-result-title">取点结果 <span id="pickerRobotMap">机器狗 · 等待定位</span></div>
+        <div class="picker-waypoints">
+          <div class="picker-result-row picker-z-row"><label for="pickerResultPosZ">高度 PosZ（米）</label><input id="pickerResultPosZ" type="number" step="any" aria-describedby="pickerStatus" disabled></div>
+          <div id="pickerStatus" role="status">就绪</div>
+          <label for="pickerSavedPoints">本地图已保存点位 · 按保存顺序（米）</label>
+          <select id="pickerSavedPoints" size="3" disabled></select>
+          <div class="picker-result-actions">
+            <button class="picker-action-btn" id="savePickerPointBtn" type="button" disabled>保存取点</button>
+            <button class="picker-action-btn" id="deletePickerPointBtn" type="button" disabled>删除所选点</button>
+          </div>
+        </div>
+        <div class="picker-result-grid">
+          <div class="picker-result-row"><label>PosX</label><strong id="pickerResultPosX">--</strong></div>
+          <div class="picker-result-row"><label>PosY</label><strong id="pickerResultPosY">--</strong></div>
+          <div class="picker-result-row"><label>朝向（度）</label><strong id="pickerResultYawDeg">--</strong></div>
+          <div class="picker-result-row"><label>AngleYaw(rad)</label><strong id="pickerResultYawRad">--</strong></div>
+          <div class="picker-result-row"><label>Z来源</label><strong id="pickerResultZSource">--</strong></div>
+          <div class="picker-result-row"><label>floorId</label><strong id="pickerResultFloorId">--</strong></div>
+          <div class="picker-result-row"><label>MapID</label><strong id="pickerResultMapId">--</strong></div>
+          <div class="picker-result-row"><label>frame_id</label><strong id="pickerResultFrameId">map</strong></div>
+          <div class="picker-result-row"><label>区域类型</label><strong id="pickerResultAreaType">未检测</strong></div>
+          <div class="picker-result-row"><label>可发送状态</label><strong id="pickerResultReady">未选择目标点</strong></div>
+        </div>
+        <div class="picker-result-actions">
+          <div id="pickerNavHint"></div>
+          <button class="picker-action-btn" id="clearNavTargetBtn" type="button" disabled>清除目标</button>
+          <button class="picker-action-btn primary" id="confirmPickerTargetBtn" type="button" disabled>设为目标</button>
+          <button class="picker-action-btn init" id="initPoseBtn" type="button" disabled>开机定位</button>
+          <button class="picker-action-btn primary nav-start" id="sendNavTargetBtn" type="button" disabled>单点导航</button>
+          <button class="picker-action-btn" id="cancelPickerBtn" type="button">关闭地图</button>
+        </div>
+      </section>
+      <section class="picker-route-panel" id="pickerRoutesPanel" hidden>
+        <div class="picker-route-row">
+          <select id="pickerRouteSelect" aria-label="切换本地图路线"></select>
+          <button class="picker-action-btn" type="button" id="newRouteBtn">新建</button>
+        </div>
+        <div class="picker-route-row picker-route-name">
+          <label for="pickerRouteName">路线名称</label>
+          <input id="pickerRouteName" type="text" placeholder="输入名称，如门厅巡检" autocomplete="off">
+        </div>
+        <div class="picker-route-row">
+          <select id="routePointSelect" aria-label="选择要加入的点位"></select>
+          <button class="picker-action-btn init" type="button" id="addRoutePointBtn">加入路线</button>
+        </div>
+        <div class="picker-route-steps">
+          <label for="routeSteps" id="routeStepsLabel">执行顺序</label>
+          <select id="routeSteps" size="4" aria-labelledby="routeStepsLabel"></select>
+        </div>
+        <div class="picker-route-tools">
+          <button class="picker-action-btn" type="button" id="routeUpBtn">上移</button>
+          <button class="picker-action-btn" type="button" id="routeDownBtn">下移</button>
+          <button class="picker-action-btn" type="button" id="removeRoutePointBtn">移除该步</button>
+        </div>
+        <div class="picker-route-tools">
+          <button class="picker-action-btn init" type="button" id="saveRouteBtn">保存路线</button>
+          <button class="picker-action-btn" type="button" id="revertRouteBtn">撤销修改</button>
+          <button class="picker-action-btn" type="button" id="deleteRouteBtn">删除路线</button>
+        </div>
+        <div>
+          <div id="pickerRouteStatus" role="status"></div>
+          <div id="pickerRouteHint"></div>
+        </div>
+        <button class="picker-action-btn primary" id="navigateSavedBtn" type="button" disabled>执行路线</button>
+      </section>
+      </div>
+    </div>
+  </div>
+</div>
+<!-- ==================== 迁移新增：取点地图弹窗结束 ==================== -->
+
+<script src="/static/workspace.js?v=20261120-3"></script>
+<script src="/static/security.js?v=20261214"></script>
+<script src="/static/app.js?v=20261214-9"></script>
+<script src="/static/megaphone.js?v=20261119-3"></script>
+<script src="/static/megaphone-extra.js?v=20261119-3"></script>
+<script src="/static/megaphone-advanced.js?v=20261119-3"></script>
+<script src="/static/megaphone-audio.js?v=20261119-1"></script>
+<script src="/static/acoustic-camera.js?v=10"></script>
+<script src="/static/gas-monitor.js?v=2"></script>
+</body>
+</html>

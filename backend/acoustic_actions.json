@@ -1,0 +1,1569 @@
+{
+  "register-userAdd": {
+    "path": "/api/register/v1/userAdd",
+    "method": "POST",
+    "group": "设备账号",
+    "label": "添加用户",
+    "help": "新增用户，或修改已有用户的密码。",
+    "params": [
+      {
+        "name": "user",
+        "type": "string",
+        "required": true,
+        "help": "要新增或修改密码的用户名。",
+        "example": "test"
+      },
+      {
+        "name": "userPasswd",
+        "type": "string",
+        "required": true,
+        "help": "目标用户的新密码。",
+        "example": ""
+      }
+    ],
+    "form": true,
+    "confirm": true
+  },
+  "register-userDel": {
+    "path": "/api/register/v1/userDel",
+    "method": "POST",
+    "group": "设备账号",
+    "label": "删除用户",
+    "help": "删除指定用户。",
+    "params": [
+      {
+        "name": "user",
+        "type": "string",
+        "required": true,
+        "help": "要删除的用户名，不能为内置 admin。",
+        "example": "test1"
+      }
+    ],
+    "form": true,
+    "confirm": true
+  },
+  "register-userAll": {
+    "path": "/api/register/v1/userAll",
+    "method": "GET",
+    "group": "设备账号",
+    "label": "获取所有用户",
+    "help": "获取所有用户列表。需要管理员权限。成功时 `data` 包含用户数量和用户列表字符串。",
+    "params": [],
+    "form": false
+  },
+  "register-loginUsers": {
+    "path": "/api/register/v1/loginUsers",
+    "method": "GET",
+    "group": "设备账号",
+    "label": "获取已登录用户",
+    "help": "获取当前已登录用户统计。非管理员会话不会返回管理员用户信息；成功时 `data.total` 表示记录数，`data.data[]` 包含用户名和登录数量。",
+    "params": [],
+    "form": false
+  },
+  "device-sysInfo": {
+    "path": "/api/device/v1/sysInfo",
+    "method": "GET",
+    "group": "设备维护",
+    "label": "设备信息",
+    "help": "获取设备系统信息，包括应用版本、构建信息、相机/码流配置、设备型号、序列号、域名、API 版本、系统时间、语言、自动维护、温度和存储信息。",
+    "params": [],
+    "form": false
+  },
+  "device-sysTime": {
+    "path": "/api/device/v1/sysTime",
+    "method": "GET",
+    "group": "设备维护",
+    "label": "获取系统时间",
+    "help": "获取设备当前系统时间和时区。时间格式由后端按字符串返回。",
+    "params": [],
+    "form": false
+  },
+  "device-sysTime-save": {
+    "path": "/api/device/v1/sysTime",
+    "method": "POST",
+    "group": "设备维护",
+    "label": "设置时间",
+    "help": "设置设备系统时间和可选时区。\n副作用：会修改设备系统时间，可能影响日志、历史数据和证书校验。",
+    "params": [
+      {
+        "name": "time",
+        "type": "string",
+        "required": true,
+        "help": "系统时间，格式通常为 `yyyy-MM-dd HH:mm:ss`。",
+        "example": "2025-10-01 08:08:08"
+      },
+      {
+        "name": "timeZone",
+        "type": "string",
+        "required": false,
+        "help": "时区标识，例如 `Asia/Shanghai`；未传时不修改时区。",
+        "example": "Asia/Shanghai"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "device-ntpConfig": {
+    "path": "/api/device/v1/ntpConfig",
+    "method": "GET",
+    "group": "设备维护",
+    "label": "读取 NTP",
+    "help": "获取 NTP 配置和同步状态，包含是否启用、服务器列表和当前同步状态。",
+    "params": [],
+    "form": false
+  },
+  "device-ntpConfig-save": {
+    "path": "/api/device/v1/ntpConfig",
+    "method": "POST",
+    "group": "设备维护",
+    "label": "设置 NTP",
+    "help": "设置 NTP 配置。",
+    "params": [
+      {
+        "name": "enabled",
+        "type": "boolean",
+        "required": true,
+        "help": "是否启用。",
+        "example": "true"
+      },
+      {
+        "name": "servers",
+        "type": "json",
+        "required": false,
+        "help": "NTP 服务器地址列表；传入时数组不能为空。",
+        "example": "[\"ntp.aliyun.com\"]"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "device-ntpSync": {
+    "path": "/api/device/v1/ntpSync",
+    "method": "POST",
+    "group": "设备维护",
+    "label": "立即同步",
+    "help": "立即触发一次 NTP 同步。无需请求体。成功响应中的 `data.message` 表示触发结果；是否同步成功取决于网络和 NTP 服务器可达性。",
+    "params": [],
+    "form": false
+  },
+  "device-reboot": {
+    "path": "/api/device/v1/reboot",
+    "method": "POST",
+    "group": "设备维护",
+    "label": "重启系统",
+    "help": "重启设备系统。成功响应返回后，设备约 3 秒后执行重启；重启期间所有 REST/WebSocket/WebRTC 连接会中断。",
+    "params": [],
+    "form": false,
+    "confirm": true
+  },
+  "device-maintain": {
+    "path": "/api/device/v1/maintain",
+    "method": "POST",
+    "group": "设备维护",
+    "label": "自动维护",
+    "help": "设置每日自动维护重启。`time` 必填，`enable` 可选且默认 `false`，`time` 格式为 `HH:mm:ss`。开启后设备会在指定时间自动重启。",
+    "params": [
+      {
+        "name": "enable",
+        "type": "boolean",
+        "required": false,
+        "help": "是否启用自动维护；未传时按 `false` 处理。",
+        "example": "true"
+      },
+      {
+        "name": "time",
+        "type": "string",
+        "required": true,
+        "help": "自动维护时间，格式 `HH:mm:ss`。",
+        "example": "03:01:00"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "device-restore": {
+    "path": "/api/device/v1/restore",
+    "method": "POST",
+    "group": "设备维护",
+    "label": "恢复",
+    "help": "恢复设备数据。该操作会恢复对应配置或清理用户数据，属于高风险操作，执行前请确认备份。两个字段均未传或均为 `false` 时，不执行恢复操作，仅返回提示信息。",
+    "params": [
+      {
+        "name": "restoreUserConfig",
+        "type": "boolean",
+        "required": false,
+        "help": "是否恢复用户配置为默认配置；默认 `false`。",
+        "example": "true"
+      },
+      {
+        "name": "restoreUserData",
+        "type": "boolean",
+        "required": false,
+        "help": "是否清理用户数据，例如录像、图片等；默认 `false`。",
+        "example": "true"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "image-imrConfig": {
+    "path": "/api/image/v1/imrConfig",
+    "method": "GET",
+    "group": "成像设置",
+    "label": "当前成像配置",
+    "help": "读取声学成像配置。成功时 `data` 包含 `settings`、`prpdConfig`、`screens` 等当前生效配置。",
+    "params": [],
+    "form": false
+  },
+  "image-imrData": {
+    "path": "/api/image/v1/imrData",
+    "method": "GET",
+    "group": "成像设置",
+    "label": "当前成像结果",
+    "help": "读取实时声学成像结果。",
+    "params": [
+      {
+        "name": "cloudImage",
+        "type": "boolean",
+        "required": false,
+        "help": "是否返回并记录云图图像；默认 `false`。",
+        "example": "false"
+      },
+      {
+        "name": "cameraImage",
+        "type": "boolean",
+        "required": false,
+        "help": "是否返回并记录相机原图；默认 `false`。",
+        "example": "false"
+      },
+      {
+        "name": "compositeImage",
+        "type": "boolean",
+        "required": false,
+        "help": "是否返回并记录融合图像；默认 `false`。",
+        "example": "false"
+      }
+    ],
+    "form": false
+  },
+  "image-imrHistoryData": {
+    "path": "/api/image/v1/imrHistoryData",
+    "method": "GET",
+    "group": "成像设置",
+    "label": "成像历史详情",
+    "help": "按 `id` 获取一条成像历史数据。`id` 必填；返回结构与实时成像数据类似，但来源于历史记录。",
+    "params": [
+      {
+        "name": "id",
+        "type": "number",
+        "required": true,
+        "help": "历史记录 ID，必填。",
+        "example": "555"
+      }
+    ],
+    "form": false
+  },
+  "image-imrHistoryDatas": {
+    "path": "/api/image/v1/imrHistoryDatas",
+    "method": "GET",
+    "group": "成像设置",
+    "label": "成像历史",
+    "help": "分页查询成像历史数据。`page` 默认 0，`count` 默认 20；`startTime`/`endTime` 可按 `yyyy-MM-dd HH:mm:ss` 过滤，不传时使用最近时间窗口。",
+    "params": [
+      {
+        "name": "count",
+        "type": "number",
+        "required": false,
+        "help": "每页数量；默认 `20`，传入 `<= 0` 时按默认值处理；单次最多返回 `100` 条。",
+        "example": "10"
+      },
+      {
+        "name": "page",
+        "type": "number",
+        "required": false,
+        "help": "页码，从 `0` 开始；默认 `0`，传入 `< 0` 时按默认值处理。",
+        "example": "0"
+      },
+      {
+        "name": "startTime",
+        "type": "string",
+        "required": false,
+        "help": "开始时间，格式 `yyyy-MM-dd HH:mm:ss`；不传或格式无效时按最近 1 分钟查询。",
+        "example": "2026-01-21 15:50:00"
+      },
+      {
+        "name": "endTime",
+        "type": "string",
+        "required": false,
+        "help": "结束时间，格式 `yyyy-MM-dd HH:mm:ss`；不传或格式无效时使用当前时间。",
+        "example": "2026-01-21 15:51:10"
+      }
+    ],
+    "form": false
+  },
+  "image-imrHistoryDataDelete": {
+    "path": "/api/image/v1/imrHistoryDataDelete",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "删除数据",
+    "help": "删除指定成像历史记录。Body `recordIds` 必须是非空数组；删除后相关历史图片/数据不可再通过历史接口查询。",
+    "params": [
+      {
+        "name": "recordIds",
+        "type": "json",
+        "required": true,
+        "help": "成像历史记录 ID 列表。",
+        "example": "[1,2,3]"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "image-imrHistoryDataClear": {
+    "path": "/api/image/v1/imrHistoryDataClear",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "清空数据",
+    "help": "清空成像历史数据。高风险操作，成功后历史记录不可通过 API 恢复。",
+    "params": [],
+    "form": false,
+    "confirm": true
+  },
+  "image-infoTableVisible": {
+    "path": "/api/image/v1/infoTableVisible",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "显示详细数据面板",
+    "help": "设置成像画面信息面板显示状态。",
+    "params": [
+      {
+        "name": "enable",
+        "type": "boolean",
+        "required": false,
+        "help": "是否显示详细数据面板；未传时按 `false` 处理并关闭面板。",
+        "example": "true"
+      },
+      {
+        "name": "cloudEnable",
+        "type": "boolean",
+        "required": false,
+        "help": "否",
+        "example": "true"
+      }
+    ],
+    "form": false
+  },
+  "image-language": {
+    "path": "/api/image/v1/language",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置设备语言",
+    "help": "设置成像画面语言。",
+    "params": [
+      {
+        "name": "type",
+        "type": "number",
+        "required": true,
+        "help": "0` 英文（en-US），`1` 中文（zh-CN）。",
+        "example": "0"
+      }
+    ],
+    "form": false
+  },
+  "image-imageMirrored": {
+    "path": "/api/image/v1/imageMirrored",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置图像镜像",
+    "help": "设置图像镜像。Body `vertical` 和 `horizontal` 均为布尔值；镜像状态会影响成像显示和分屏坐标保存逻辑。",
+    "params": [
+      {
+        "name": "vertical",
+        "type": "boolean",
+        "required": true,
+        "help": "是否开启垂直镜像。",
+        "example": "false"
+      },
+      {
+        "name": "horizontal",
+        "type": "boolean",
+        "required": true,
+        "help": "是否开启水平镜像。",
+        "example": "false"
+      }
+    ],
+    "form": false
+  },
+  "image-dynamicRange": {
+    "path": "/api/image/v1/dynamicRange",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置动态范围",
+    "help": "设置成像动态范围，单位 dB。Body `value` 范围 `0.5` 到 `40`，代码会按 0.5 步进向下归整。",
+    "params": [
+      {
+        "name": "value",
+        "type": "number",
+        "required": true,
+        "help": "动态范围，取值范围 `0.5-40`，按 `0.5` 步进生效。",
+        "example": "2"
+      }
+    ],
+    "form": false
+  },
+  "image-freqRange": {
+    "path": "/api/image/v1/freqRange",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "分析频带",
+    "help": "设置声学成像频率范围，单位 Hz。",
+    "params": [
+      {
+        "name": "down",
+        "type": "number",
+        "required": true,
+        "help": "频率下限，单位 Hz；必须大于 `2000`，且不超过当前采样率的一半。",
+        "example": "0"
+      },
+      {
+        "name": "up",
+        "type": "number",
+        "required": true,
+        "help": "频率上限，单位 Hz；必须大于 `2000`，且不超过当前采样率的一半；`up - down` 必须在 `2000-20000` 之间。",
+        "example": "30000"
+      }
+    ],
+    "form": false
+  },
+  "image-pallet": {
+    "path": "/api/image/v1/pallet",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "云图配色",
+    "help": "设置云图调色板。",
+    "params": [
+      {
+        "name": "id",
+        "type": "number",
+        "required": true,
+        "help": "调色板枚举：`0` 彩虹色（BGR），`1` 铁红色（BRYW），`2` 灰度（GRAY）。",
+        "example": "0"
+      }
+    ],
+    "form": false
+  },
+  "image-multiPointNum": {
+    "path": "/api/image/v1/multiPointNum",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置多点成像数量",
+    "help": "设置多点成像。",
+    "params": [
+      {
+        "name": "enable",
+        "type": "boolean",
+        "required": true,
+        "help": "是否启用。",
+        "example": "false"
+      },
+      {
+        "name": "value",
+        "type": "number",
+        "required": true,
+        "help": "enable=true` 时必填；多点数量范围 `1-5`。",
+        "example": "2"
+      }
+    ],
+    "form": false
+  },
+  "image-steadyMode": {
+    "path": "/api/image/v1/steadyMode",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置稳态模式",
+    "help": "设置稳态模式。Body `enable` 为布尔值；开启后影响成像算法输出的稳定性/响应速度权衡。",
+    "params": [
+      {
+        "name": "enable",
+        "type": "boolean",
+        "required": true,
+        "help": "是否启用。",
+        "example": "true"
+      }
+    ],
+    "form": false
+  },
+  "image-minPerLevel": {
+    "path": "/api/image/v1/minPerLevel",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "最低声压门限",
+    "help": "设置最小声压级阈值。",
+    "params": [
+      {
+        "name": "value",
+        "type": "number",
+        "required": true,
+        "help": "最小声压级阈值，范围 `-40` 到 `120` dB。",
+        "example": "-40"
+      }
+    ],
+    "form": false
+  },
+  "image-workChannel": {
+    "path": "/api/image/v1/workChannel",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置工作通道",
+    "help": "设置当前工作麦克风通道。",
+    "params": [
+      {
+        "name": "value",
+        "type": "number",
+        "required": true,
+        "help": "工作通道编号，范围 `0-167`。",
+        "example": "0"
+      }
+    ],
+    "form": false
+  },
+  "image-pickupMode": {
+    "path": "/api/image/v1/pickupMode",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置拾音模式",
+    "help": "设置拾音模式。",
+    "params": [
+      {
+        "name": "mode",
+        "type": "number",
+        "required": false,
+        "help": "未传时按 `0` 处理。拾音模式枚举：`0` 关闭，`1` 中心，`2` 自动最大声源，`3` 手动。",
+        "example": "3"
+      },
+      {
+        "name": "x",
+        "type": "number",
+        "required": false,
+        "help": "仅在 `mode=3` 手动模式时必填；横向坐标会按当前视频宽度映射到 DOA `64x48` 坐标系。",
+        "example": "64"
+      },
+      {
+        "name": "y",
+        "type": "number",
+        "required": false,
+        "help": "仅在 `mode=3` 手动模式时必填；纵向坐标会按当前视频高度映射到 DOA `64x48` 坐标系。",
+        "example": "64"
+      }
+    ],
+    "form": false
+  },
+  "image-focus": {
+    "path": "/api/image/v1/focus",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置聚焦窗参数",
+    "help": "设置聚焦窗。",
+    "params": [
+      {
+        "name": "enable",
+        "type": "boolean",
+        "required": true,
+        "help": "是否启用。",
+        "example": "true"
+      },
+      {
+        "name": "width",
+        "type": "number",
+        "required": true,
+        "help": "聚焦窗宽度，范围 `160-400`；`enable=true` 时生效。",
+        "example": "400"
+      }
+    ],
+    "form": false
+  },
+  "image-distanceMeasure": {
+    "path": "/api/image/v1/distanceMeasure",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置测距功能",
+    "help": "设置测距功能开关。",
+    "params": [
+      {
+        "name": "enable",
+        "type": "boolean",
+        "required": true,
+        "help": "是否启用。",
+        "example": "true"
+      }
+    ],
+    "form": false
+  },
+  "image-prpdConfig": {
+    "path": "/api/image/v1/prpdConfig",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置PRPD配置",
+    "help": "设置 PRPD 配置。",
+    "params": [
+      {
+        "name": "enable",
+        "type": "boolean",
+        "required": true,
+        "help": "是否启用。",
+        "example": "true"
+      },
+      {
+        "name": "mode",
+        "type": "number",
+        "required": true,
+        "help": "工频模式枚举：`0` 50Hz，`1` 60Hz。",
+        "example": "0"
+      }
+    ],
+    "form": false
+  },
+  "image-screenModify": {
+    "path": "/api/image/v1/screenModify",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "修改分屏",
+    "help": "修改分屏配置。",
+    "params": [
+      {
+        "name": "screens",
+        "type": "json",
+        "required": true,
+        "help": "分屏配置数组；最多包含当前设备模板支持的分屏数量。",
+        "example": "[{\"id\":1,\"enable\":false,\"dynamic\":1,\"left\":32,\"top\":24,\"width\":32,\"height\":24},{\"id\":2,\"enable\":false,\"dynamic\":1,\"le..."
+      }
+    ],
+    "form": false
+  },
+  "image-timeVisible": {
+    "path": "/api/image/v1/timeVisible",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "设置时间水印显示",
+    "help": "设置时间水印显示。",
+    "params": [
+      {
+        "name": "timeVisible",
+        "type": "boolean",
+        "required": true,
+        "help": "是否显示时间水印。",
+        "example": "true"
+      }
+    ],
+    "form": false
+  },
+  "video-config-save": {
+    "path": "/api/video/v1/config",
+    "method": "POST",
+    "group": "视频与录制",
+    "label": "设置视频参数",
+    "help": "设置视频分辨率、帧率、编码格式和主码流码率。所有字段均可选，仅提交需要修改的字段；提交 `width`、`height`、`fps` 中任一字段时，同组未提交字段保持当前值。配置变更后，设备会按需重启媒体、相机或推流服务，当前视频连接可能短暂中断。",
+    "params": [
+      {
+        "name": "width",
+        "type": "number",
+        "required": false,
+        "help": "视频宽度，范围 `160-4000`；未传时保持当前值。",
+        "example": "1920"
+      },
+      {
+        "name": "height",
+        "type": "number",
+        "required": false,
+        "help": "视频高度，范围 `160-4000`；未传时保持当前值。",
+        "example": "1080"
+      },
+      {
+        "name": "fps",
+        "type": "number",
+        "required": false,
+        "help": "视频帧率，范围 `1-40`；未传时保持当前值。",
+        "example": "30"
+      },
+      {
+        "name": "encodeFormat",
+        "type": "number",
+        "required": false,
+        "help": "编码格式：`0` H.264，`1` H.265；未传时保持当前值。",
+        "example": "0"
+      },
+      {
+        "name": "mainBitrate",
+        "type": "number",
+        "required": false,
+        "help": "主码流码率，单位 bps，范围 `1000000-16000000`；未传时保持当前值。",
+        "example": "2000000"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "video-recordStart": {
+    "path": "/api/video/v1/recordStart",
+    "method": "POST",
+    "group": "视频与录制",
+    "label": "录制视频",
+    "help": "开始视频录制。媒体服务必须运行且当前没有视频录制任务；成功时返回录制时长、状态和文件路径。",
+    "params": [
+      {
+        "name": "duration",
+        "type": "number",
+        "required": false,
+        "help": "录制时长，单位秒；默认 `10`，范围 `1-300`。",
+        "example": "12"
+      }
+    ],
+    "form": false
+  },
+  "video-recordStatus": {
+    "path": "/api/video/v1/recordStatus",
+    "method": "GET",
+    "group": "视频与录制",
+    "label": "录制状态",
+    "help": "获取视频录制状态。无需请求体；录制中时返回当前状态和路径。",
+    "params": [],
+    "form": false
+  },
+  "update-confirm": {
+    "path": "/api/update/v1/confirm",
+    "method": "POST",
+    "group": "固件升级",
+    "label": "确认或取消升级",
+    "help": "确认或取消软件升级。确认升级成功后，设备可能约 3 秒后重启。",
+    "params": [
+      {
+        "name": "type",
+        "type": "number",
+        "required": true,
+        "help": "升级操作枚举：`0` 取消升级并删除升级包，`1` 确认升级并在成功后约 3 秒重启。",
+        "example": "1"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "network-config": {
+    "path": "/api/network/v1/config",
+    "method": "GET",
+    "group": "网络",
+    "label": "查看有线网",
+    "help": "获取当前有线网络配置，包括 DHCP、IP、掩码、网关、DNS 等信息。",
+    "params": [],
+    "form": false
+  },
+  "network-config-save": {
+    "path": "/api/network/v1/config",
+    "method": "POST",
+    "group": "网络",
+    "label": "有线网设置",
+    "help": "设置有线网络配置。成功后设备约 3 秒后重启网络，当前连接可能中断。",
+    "params": [
+      {
+        "name": "dhcp",
+        "type": "boolean",
+        "required": true,
+        "help": "是否启用 DHCP；`true` 自动获取网络地址，`false` 使用静态网络配置。",
+        "example": "false"
+      },
+      {
+        "name": "ip",
+        "type": "string",
+        "required": false,
+        "help": "静态 IP 地址；`dhcp=false` 时必填。",
+        "example": "192.168.11.161"
+      },
+      {
+        "name": "mask",
+        "type": "string",
+        "required": false,
+        "help": "子网掩码；`dhcp=false` 时必填。",
+        "example": "255.255.255.0"
+      },
+      {
+        "name": "gateway",
+        "type": "string",
+        "required": false,
+        "help": "网关地址；`dhcp=false` 时必填。",
+        "example": "192.168.11.1"
+      },
+      {
+        "name": "dns",
+        "type": "json",
+        "required": false,
+        "help": "DNS 地址列表；`dhcp=false` 时可提供，传入时每一项必须是有效 IP 地址。",
+        "example": "[\"114.114.114.114\",\"114.114.115.115\"]"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "network-restart": {
+    "path": "/api/network/v1/restart",
+    "method": "POST",
+    "group": "网络",
+    "label": "重启网络",
+    "help": "重启网络服务。成功响应后约 3 秒生效，期间 REST/WebSocket 连接可能断开。",
+    "params": [],
+    "form": false,
+    "confirm": true
+  },
+  "network-wifiScan": {
+    "path": "/api/network/v1/wifiScan",
+    "method": "GET",
+    "group": "网络",
+    "label": "获取扫描的热点信息",
+    "help": "扫描附近 Wi-Fi 热点。成功时 `data.wifiList[]` 包含 `ssid`、`signal`、`channel`、`security` 等信息。",
+    "params": [],
+    "form": false
+  },
+  "network-wifiConnect": {
+    "path": "/api/network/v1/wifiConnect",
+    "method": "POST",
+    "group": "网络",
+    "label": "连接热点",
+    "help": "连接 Wi-Fi 热点。成功表示配置写入和连接流程已触发。",
+    "params": [
+      {
+        "name": "ssid",
+        "type": "string",
+        "required": true,
+        "help": "Wi-Fi 热点名称。",
+        "example": ""
+      },
+      {
+        "name": "password",
+        "type": "string",
+        "required": false,
+        "help": "Wi-Fi 密码；加密热点需要提供，开放热点可为空。",
+        "example": ""
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "network-wifiDisconnect": {
+    "path": "/api/network/v1/wifiDisconnect",
+    "method": "POST",
+    "group": "网络",
+    "label": "断开热点",
+    "help": "断开指定 Wi-Fi 热点。",
+    "params": [
+      {
+        "name": "ssid",
+        "type": "string",
+        "required": true,
+        "help": "Wi-Fi 热点名称。",
+        "example": ""
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "network-wifiConnectInfo": {
+    "path": "/api/network/v1/wifiConnectInfo",
+    "method": "GET",
+    "group": "网络",
+    "label": "获取连接的热点信息",
+    "help": "获取当前 Wi-Fi 连接信息。成功时返回是否已连接、SSID、BSSID、信号强度和 IP。",
+    "params": [],
+    "form": false
+  },
+  "network-fiveGStart": {
+    "path": "/api/network/v1/fiveGStart",
+    "method": "POST",
+    "group": "网络",
+    "label": "开启5G",
+    "help": "启动 5G 拨号/监控流程。成功时返回监控进程状态；是否拿到 IP 需继续查询 `/api/network/v1/fiveGIp`。",
+    "params": [],
+    "form": false,
+    "confirm": true
+  },
+  "network-fiveGStop": {
+    "path": "/api/network/v1/fiveGStop",
+    "method": "POST",
+    "group": "网络",
+    "label": "关闭5G",
+    "help": "停止 5G 拨号/监控流程。成功时返回停止结果和监控状态。",
+    "params": [],
+    "form": false,
+    "confirm": true
+  },
+  "network-fiveGIp": {
+    "path": "/api/network/v1/fiveGIp",
+    "method": "GET",
+    "group": "网络",
+    "label": "获取5G网卡IP",
+    "help": "查询当前 5G 服务、模组、SIM、注册、APN、启用状态和 `eth1` IPv4 地址。",
+    "params": [],
+    "form": false
+  },
+  "network-hotspotStart": {
+    "path": "/api/network/v1/hotspotStart",
+    "method": "POST",
+    "group": "网络",
+    "label": "启动热点",
+    "help": "启动设备热点。请求必须提供字符串类型的 `ssid` 和 `password`。该操作只启动当前热点，不修改热点自动启动配置。",
+    "params": [
+      {
+        "name": "ssid",
+        "type": "string",
+        "required": true,
+        "help": "Wi-Fi 热点名称。",
+        "example": ""
+      },
+      {
+        "name": "password",
+        "type": "string",
+        "required": true,
+        "help": "热点密码。",
+        "example": ""
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "network-hotspotStop": {
+    "path": "/api/network/v1/hotspotStop",
+    "method": "POST",
+    "group": "网络",
+    "label": "关闭热点",
+    "help": "关闭当前设备热点。无需请求体；该操作不修改热点自动启动配置。",
+    "params": [],
+    "form": false,
+    "confirm": true
+  },
+  "network-hotspotStatus": {
+    "path": "/api/network/v1/hotspotStatus",
+    "method": "GET",
+    "group": "网络",
+    "label": "获取热点状态",
+    "help": "获取当前设备热点状态。无需请求体。",
+    "params": [],
+    "form": false
+  },
+  "alarm-strategy": {
+    "path": "/api/alarm/v1/strategy",
+    "method": "GET",
+    "group": "报警",
+    "label": "报警策略",
+    "help": "获取当前全局报警策略。",
+    "params": [],
+    "form": false
+  },
+  "alarm-strategy-save": {
+    "path": "/api/alarm/v1/strategy",
+    "method": "POST",
+    "group": "报警",
+    "label": "编辑报警策略",
+    "help": "保存当前全局报警策略。该接口是全量覆盖保存，不是增量更新。",
+    "params": [
+      {
+        "name": "strategyName",
+        "type": "string",
+        "required": true,
+        "help": "策略名称，不能为空。",
+        "example": ""
+      },
+      {
+        "name": "strategyEnabled",
+        "type": "boolean",
+        "required": true,
+        "help": "是否启用报警策略。",
+        "example": ""
+      },
+      {
+        "name": "conditionTriggerMode",
+        "type": "number",
+        "required": true,
+        "help": "条件组合关系：`0` 任一条件满足触发；`1` 全部条件满足触发。",
+        "example": ""
+      },
+      {
+        "name": "triggerDuration",
+        "type": "number",
+        "required": true,
+        "help": "判断周期，单位秒，必须 `>= 0`。",
+        "example": ""
+      },
+      {
+        "name": "triggerCount",
+        "type": "number",
+        "required": true,
+        "help": "判断周期内需要满足的触发次数，必须 `>= 0`。",
+        "example": ""
+      },
+      {
+        "name": "triggerMaskDuration",
+        "type": "number",
+        "required": true,
+        "help": "报警触发后的屏蔽时长，单位秒，必须 `>= 0`；`0` 表示不屏蔽。",
+        "example": ""
+      },
+      {
+        "name": "saveImage",
+        "type": "boolean",
+        "required": false,
+        "help": "是否保存报警图片。默认值：`false`。",
+        "example": ""
+      },
+      {
+        "name": "saveVideo",
+        "type": "boolean",
+        "required": false,
+        "help": "是否保存报警视频。默认值：`false`。",
+        "example": ""
+      },
+      {
+        "name": "saveCdat",
+        "type": "boolean",
+        "required": false,
+        "help": "是否生成报警 CDAT 包。默认值：`false`。",
+        "example": ""
+      },
+      {
+        "name": "createTime",
+        "type": "string",
+        "required": false,
+        "help": "创建或修改时间，格式 `yyyy-MM-dd HH:mm:ss`；未传或格式无效时使用服务端当前时间。",
+        "example": ""
+      },
+      {
+        "name": "conditions",
+        "type": "json",
+        "required": true,
+        "help": "报警触发条件列表。允许为空数组，空数组表示不启用任何报警条件；同一种 `type` 不能重复。",
+        "example": ""
+      }
+    ],
+    "form": false,
+    "confirm": true,
+    "editor": "strategy"
+  },
+  "alarm-records": {
+    "path": "/api/alarm/v1/records",
+    "method": "GET",
+    "group": "报警",
+    "label": "报警记录",
+    "help": "分页查询报警记录。默认查询最近 30 天；可按时间、触发条件类型、策略名称和确认状态过滤。响应中的 `imageUrl`、`videoUrl` 和 `cdatUrl` 是报警记录关联文件的访问链接。",
+    "params": [
+      {
+        "name": "count",
+        "type": "number",
+        "required": false,
+        "help": "每页数量；未传或 `<= 0` 时默认 `20`。",
+        "example": "100"
+      },
+      {
+        "name": "page",
+        "type": "number",
+        "required": false,
+        "help": "页码，从 `0` 开始；未传或 `<= 0` 时默认 `0`。",
+        "example": "0"
+      },
+      {
+        "name": "startTime",
+        "type": "string",
+        "required": false,
+        "help": "开始时间，格式 `yyyy-MM-dd HH:mm:ss`；不填或格式无效时默认当前时间前 30 天。",
+        "example": "2025-12-01 12:00:00"
+      },
+      {
+        "name": "endTime",
+        "type": "string",
+        "required": false,
+        "help": "结束时间，格式 `yyyy-MM-dd HH:mm:ss`；不填或格式无效时默认当前时间。",
+        "example": "2026-12-01 12:00:00"
+      },
+      {
+        "name": "conditionType",
+        "type": "string",
+        "required": false,
+        "help": "按触发条件类型过滤：不传或空字符串为全部；`spl` 声压级超限；`prpd` 局部放电；`gasLeak` 气体泄漏；`kurtosis` 峰度；`bandEnergy` 频带能量；`soundLocation` 声源定位。",
+        "example": ""
+      },
+      {
+        "name": "strategyName",
+        "type": "string",
+        "required": false,
+        "help": "策略名称模糊查询；不传或为空时不按策略名称过滤。",
+        "example": ""
+      },
+      {
+        "name": "alarmConfirmed",
+        "type": "number",
+        "required": false,
+        "help": "处理状态：不传为全部；`0` 未处理；`1` 已处理。",
+        "example": "-1"
+      }
+    ],
+    "form": false
+  },
+  "alarm-record": {
+    "path": "/api/alarm/v1/record",
+    "method": "GET",
+    "group": "报警",
+    "label": "报警详情",
+    "help": "按 `recordId` 获取单条报警记录详情。`recordId` 必填，接口返回的imageUrl和videoUrl是报警记录对应的图片和视频的下载链接。",
+    "params": [
+      {
+        "name": "recordId",
+        "type": "number",
+        "required": true,
+        "help": "报警记录 ID，必填。",
+        "example": "2100"
+      }
+    ],
+    "form": false
+  },
+  "alarm-recordConfirm": {
+    "path": "/api/alarm/v1/recordConfirm",
+    "method": "POST",
+    "group": "报警",
+    "label": "报警确认",
+    "help": "确认报警记录。成功后该报警记录标记为已处理。",
+    "params": [
+      {
+        "name": "recordId",
+        "type": "number",
+        "required": true,
+        "help": "报警记录 ID。",
+        "example": "70475"
+      },
+      {
+        "name": "alarmReason",
+        "type": "string",
+        "required": true,
+        "help": "报警原因说明。",
+        "example": "for test"
+      },
+      {
+        "name": "alarmResult",
+        "type": "string",
+        "required": true,
+        "help": "报警处理结果说明。",
+        "example": "测试数据"
+      }
+    ],
+    "form": false
+  },
+  "alarm-recordDelete": {
+    "path": "/api/alarm/v1/recordDelete",
+    "method": "POST",
+    "group": "报警",
+    "label": "报警删除",
+    "help": "删除报警记录。",
+    "params": [
+      {
+        "name": "recordIds",
+        "type": "json",
+        "required": true,
+        "help": "报警记录 ID 列表。",
+        "example": "[1,2,3,1999]"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "alarm-recordClear": {
+    "path": "/api/alarm/v1/recordClear",
+    "method": "POST",
+    "group": "报警",
+    "label": "清空记录",
+    "help": "清空报警记录。可选择同时删除本地关联文件。",
+    "params": [
+      {
+        "name": "deleteLocalFiles",
+        "type": "boolean",
+        "required": false,
+        "help": "是否同时删除本地关联文件；默认 `false`。",
+        "example": "true"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "alarm-statistics": {
+    "path": "/api/alarm/v1/statistics",
+    "method": "POST",
+    "group": "报警",
+    "label": "报警统计",
+    "help": "获取报警统计。Body `startTime` 和 `endTime` 要么同时不传，要么同时提供；均不传时按已有报警记录的最早和最晚时间统计。接口会按时间范围自动选择分钟/小时/天/月粒度。",
+    "params": [
+      {
+        "name": "startTime",
+        "type": "string",
+        "required": false,
+        "help": "开始时间，格式 `yyyy-MM-dd HH:mm:ss`；需与 `endTime` 同时提供；两者均不传时按已有报警记录的最早和最晚时间统计。",
+        "example": ""
+      },
+      {
+        "name": "endTime",
+        "type": "string",
+        "required": false,
+        "help": "结束时间，格式 `yyyy-MM-dd HH:mm:ss`；需与 `startTime` 同时提供；两者均不传时按已有报警记录的最早和最晚时间统计；支持 `24:00:00`。",
+        "example": ""
+      },
+      {
+        "name": "conditionType",
+        "type": "string",
+        "required": false,
+        "help": "条件类型；不传表示全部，支持 `spl`、`prpd`、`gasLeak`、`kurtosis`、`bandEnergy`、`soundLocation`。",
+        "example": "spl"
+      }
+    ],
+    "form": false,
+    "readpost": true
+  },
+  "alarm-strategyClear": {
+    "path": "/api/alarm/v1/strategyClear",
+    "method": "POST",
+    "group": "报警",
+    "label": "重置报警策略",
+    "help": "将当前全局报警策略恢复为系统默认值，并覆盖持久化策略和内存缓存。默认策略处于禁用状态，触发参数和保存选项恢复为默认值；该操作不会删除已有报警记录。",
+    "params": [],
+    "form": false,
+    "confirm": true
+  },
+  "alarm-strategyExport": {
+    "path": "/api/alarm/v1/strategyExport",
+    "method": "GET",
+    "group": "报警",
+    "label": "导出报警策略",
+    "help": "导出报警策略配置文件至本地",
+    "params": [],
+    "form": false
+  },
+  "alarm-strategyImport": {
+    "path": "/api/alarm/v1/strategyImport",
+    "method": "POST",
+    "group": "报警",
+    "label": "导入报警策略",
+    "help": "导入报警策略。请求体直接传入完整的报警策略 JSON 对象（结构与“设置策略”的请求体一致），不使用文件上传。服务端校验通过后覆盖保存当前全局报警策略。",
+    "params": [],
+    "form": false,
+    "confirm": true,
+    "editor": "strategy"
+  },
+  "audio-allChannelRecordStart": {
+    "path": "/api/audio/v1/allChannelRecordStart",
+    "method": "POST",
+    "group": "数据录制",
+    "label": "全通道录音",
+    "help": "开启全通道录音。",
+    "params": [
+      {
+        "name": "duration",
+        "type": "number",
+        "required": true,
+        "help": "录制时长，单位秒。最小值为 `5` 秒；最大值由当前音频采样率和存储位置决定。",
+        "example": ""
+      },
+      {
+        "name": "recordVideo",
+        "type": "boolean",
+        "required": true,
+        "help": "是否同步录制视频。`true` 表示同时启动视频录制，`false` 表示只录制全通道音频。",
+        "example": ""
+      }
+    ],
+    "form": false
+  },
+  "audio-workChannelRecordStart": {
+    "path": "/api/audio/v1/workChannelRecordStart",
+    "method": "POST",
+    "group": "数据录制",
+    "label": "工作通道录音",
+    "help": "开启当前工作通道录音。",
+    "params": [
+      {
+        "name": "duration",
+        "type": "number",
+        "required": true,
+        "help": "录制时长，单位秒。取值范围为 `5-300` 秒。",
+        "example": ""
+      },
+      {
+        "name": "recordVideo",
+        "type": "boolean",
+        "required": true,
+        "help": "是否同步录制视频。`true` 表示同时启动视频录制，`false` 表示只录制工作通道音频。",
+        "example": ""
+      }
+    ],
+    "form": false
+  },
+  "audio-recordStatus": {
+    "path": "/api/audio/v1/recordStatus",
+    "method": "GET",
+    "group": "数据录制",
+    "label": "录制状态",
+    "help": "获取录音状态。无需请求体；成功时返回 `workChannelRecording` 和 `allChannelRecording`。",
+    "params": [],
+    "form": false
+  },
+  "audio-cdatRecordStart": {
+    "path": "/api/audio/v1/cdatRecordStart",
+    "method": "POST",
+    "group": "数据录制",
+    "label": "录制 CDAT",
+    "help": "开始手动 CDAT 录制。Body `saveImage` 和 `saveVideo` 必填；成功时返回录制状态以及生成的图片、视频和 CDAT 文件路径。",
+    "params": [
+      {
+        "name": "duration",
+        "type": "number",
+        "required": false,
+        "help": "录制时长，单位秒；`saveVideo=true` 时必须提供。",
+        "example": ""
+      },
+      {
+        "name": "saveImage",
+        "type": "boolean",
+        "required": true,
+        "help": "是否保存图片。",
+        "example": ""
+      },
+      {
+        "name": "saveVideo",
+        "type": "boolean",
+        "required": true,
+        "help": "是否保存视频。",
+        "example": ""
+      }
+    ],
+    "form": false
+  },
+  "audio-cdatRecordStatus": {
+    "path": "/api/audio/v1/cdatRecordStatus",
+    "method": "GET",
+    "group": "数据录制",
+    "label": "CDAT 录制状态",
+    "help": "获取手动 CDAT 录制状态。无需请求体；成功时返回 `status`，表示当前是否正在录制或打包 CDAT。",
+    "params": [],
+    "form": false
+  },
+  "file-delete": {
+    "path": "/api/file/v1/delete",
+    "method": "DELETE",
+    "group": "存储",
+    "label": "删除设备文件",
+    "help": "删除设备工作目录内的文件或目录。",
+    "params": [
+      {
+        "name": "path",
+        "type": "string",
+        "required": true,
+        "help": "要删除的工作目录相对路径；禁止 `..`、绝对路径和超出 `/workdir/` 的路径。",
+        "example": "./../"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "file-storageType-save": {
+    "path": "/api/file/v1/storageType",
+    "method": "POST",
+    "group": "存储",
+    "label": "设置存储类型",
+    "help": "设置当前优先存储位置。",
+    "params": [
+      {
+        "name": "storageType",
+        "type": "number",
+        "required": true,
+        "help": "优先存储位置。`0` 表示设备内部存储，`1` 表示外部 SD 卡。",
+        "example": ""
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "file-storageType": {
+    "path": "/api/file/v1/storageType",
+    "method": "GET",
+    "group": "存储",
+    "label": "获取存储类型",
+    "help": "用于获取或设置设备的优先存储位置。该配置决定后续相关文件优先保存到设备内部存储或外部 SD 卡：\n- `0`：设备内部存储\n- `1`：外部 SD 卡",
+    "params": [],
+    "form": false
+  },
+  "positioningCalibration-get": {
+    "path": "/api/positioningCalibration/v1/get",
+    "method": "GET",
+    "group": "定位校准",
+    "label": "获取定位校准参数",
+    "help": "读取定位校准参数。成功时返回 `doaParams` 和 `cfgParams`，包含 X/Y 平移、缩放和旋转参数。",
+    "params": [],
+    "form": false
+  },
+  "positioningCalibration-set": {
+    "path": "/api/positioningCalibration/v1/set",
+    "method": "POST",
+    "group": "定位校准",
+    "label": "更新定位校准参数",
+    "help": "更新定位校准参数。Body 需要 `calibrationX`、`calibrationY`、`calibrationZoomX`、`calibrationZoomY`、`calibrationRotateX`、`calibrationRotateY`；缩放值必须大于 0。`save=true` 时保存到配置。",
+    "params": [
+      {
+        "name": "calibrationX",
+        "type": "number",
+        "required": true,
+        "help": "定位校准 X 偏移。",
+        "example": "20"
+      },
+      {
+        "name": "calibrationY",
+        "type": "number",
+        "required": true,
+        "help": "定位校准 Y 偏移。",
+        "example": "0"
+      },
+      {
+        "name": "calibrationZoomX",
+        "type": "number",
+        "required": true,
+        "help": "定位校准 X 缩放系数，需大于 0。",
+        "example": "0.9"
+      },
+      {
+        "name": "calibrationZoomY",
+        "type": "number",
+        "required": true,
+        "help": "定位校准 Y 缩放系数，需大于 0。",
+        "example": "1"
+      },
+      {
+        "name": "calibrationRotateX",
+        "type": "number",
+        "required": true,
+        "help": "定位校准 X 旋转参数。",
+        "example": "0"
+      },
+      {
+        "name": "calibrationRotateY",
+        "type": "number",
+        "required": true,
+        "help": "定位校准 Y 旋转参数。",
+        "example": "0"
+      },
+      {
+        "name": "save",
+        "type": "boolean",
+        "required": false,
+        "help": "是否保存到设备配置；默认 `false`，仅更新当前生效参数。",
+        "example": "false"
+      }
+    ],
+    "form": false,
+    "confirm": true
+  },
+  "micCheck-status": {
+    "path": "/api/micCheck/v1/status",
+    "method": "GET",
+    "group": "麦克风自检",
+    "label": "获取自检状态",
+    "help": "获取麦克风自检状态。成功时返回 `checking`。",
+    "params": [],
+    "form": false
+  },
+  "micCheck-start": {
+    "path": "/api/micCheck/v1/start",
+    "method": "POST",
+    "group": "麦克风自检",
+    "label": "开始自检",
+    "help": "启动麦克风自检。Body `xorrEn`、`spikeEn` 可选，默认 `false`。如果已有自检任务，接口返回当前状态而不是重复启动。",
+    "params": [
+      {
+        "name": "xorrEn",
+        "type": "boolean",
+        "required": false,
+        "help": "是否启用互相关自检；默认 `false`。",
+        "example": "true"
+      },
+      {
+        "name": "spikeEn",
+        "type": "boolean",
+        "required": false,
+        "help": "是否启用尖峰自检；默认 `false`。",
+        "example": "true"
+      }
+    ],
+    "form": false
+  },
+  "micCheck-historyResult": {
+    "path": "/api/micCheck/v1/historyResult",
+    "method": "GET",
+    "group": "麦克风自检",
+    "label": "获取历史自检结果",
+    "help": "获取麦克风自检历史结果。成功时返回文件列表、总数和最新结果。",
+    "params": [],
+    "form": false
+  },
+  "image-cloudLabelVisible": {
+    "path": "/api/image/v1/cloudLabelVisible",
+    "method": "POST",
+    "group": "成像设置",
+    "label": "云图声压标签",
+    "help": "在云图上显示声压级。",
+    "form": false,
+    "params": [
+      {
+        "name": "enable",
+        "type": "boolean",
+        "help": "显示标签",
+        "required": true,
+        "example": ""
+      }
+    ]
+  },
+  "device-settingsExport": {
+    "path": "/api/device/v1/settingsExport",
+    "method": "GET",
+    "group": "设备维护",
+    "label": "导出整机配置",
+    "help": "导出当前成像、报警、时间同步和维护配置。",
+    "form": false,
+    "params": []
+  },
+  "device-settingsImport": {
+    "path": "/api/device/v1/settingsImport",
+    "method": "POST",
+    "group": "设备维护",
+    "label": "导入整机配置",
+    "help": "把配置文件写入相机。导入前可先导出当前配置。",
+    "form": false,
+    "params": [],
+    "editor": "settings",
+    "confirm": true
+  },
+  "file-alarmAutoCleanup": {
+    "path": "/api/file/v1/alarmRecordAutoCleanup",
+    "method": "GET",
+    "group": "存储",
+    "label": "查看报警自动清理",
+    "help": "读取设备在空间不足时是否自动清理最早的报警记录。",
+    "form": false,
+    "params": []
+  },
+  "file-alarmAutoCleanup-save": {
+    "path": "/api/file/v1/alarmRecordAutoCleanup",
+    "method": "POST",
+    "group": "存储",
+    "label": "设置报警自动清理",
+    "help": "存储空间不足时，相机会清理最早的报警记录。",
+    "form": false,
+    "params": [
+      {
+        "name": "enable",
+        "type": "boolean",
+        "required": true,
+        "help": "是否开启自动清理",
+        "example": ""
+      }
+    ],
+    "confirm": true
+  }
+}

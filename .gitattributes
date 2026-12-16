@@ -1,0 +1,6 @@
+# Preserve the archived bytes across Windows and Linux.
+* -text
+*.pcd binary
+*.pgm binary
+*.png binary
+*.sqlite3 binary

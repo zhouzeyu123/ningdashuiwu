@@ -1,0 +1,35 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.env
+*.local.json
+*.config.json
+*.pem
+*.key
+*.pfx
+*.p12
+*.secrets.*
+# Python and editor state
+.venv*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+# Runtime and reports. Only the site data export is tracked.
+*.log
+*.sqlite*
+*.db
+/logs/*
+!/logs/map_waypoints.sqlite3
+!/history/20261214-9/map_waypoints.sqlite3
+/outputs/*
+!/outputs/map/
+/outputs/map/*
+!/outputs/map/floors.json
+!/outputs/map/*.png
+*.zip
+*.tar.gz

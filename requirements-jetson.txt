@@ -1,0 +1,12 @@
+# Ubuntu 22.04 / Python 3.10. Install PyTorch separately for the selected device.
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+websockets>=14,<16
+pydantic>=2.10,<3
+requests>=2.32.4,<3
+reportlab>=4.2,<5
+numpy==1.26.4
+Pillow>=10.4,<13
+opencv-python-headless==4.11.0.86
+pyserial==3.5
+minimalmodbus>=2.1,<3

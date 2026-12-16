@@ -1,0 +1,41 @@
+/* 双路等尺寸显示；只缩放预览，采图和推理保留原始像素。 */
+.camera-pair {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:10px;flex:1;min-height:0;}
+.camera-pair.dual {grid-template-columns:repeat(2,minmax(0,1fr));}
+.camera-pane {display:flex;flex-direction:column;min-width:0;min-height:0;}
+.camera-pane[hidden] {display:none;}
+.camera-pane-label {font-size:12px;color:#add5f5;padding-bottom:6px;}
+.camera-pair .video-surface {flex:1;min-height:170px;overflow:hidden;}
+.camera-pair.dual .camera-feed-img,.camera-pair.dual .camera-feed-video {object-fit:fill;}
+.camera-pair .video-status {font-size:11px;left:6px;top:6px;}
+.video-card .stage-header {flex-wrap:wrap;gap:8px;}
+.video-card .stage-subtitle {display:none;}
+.home-detection .ptz-button {height:36px;}
+.home-detection .ptz-lens-controls {grid-template-rows:repeat(3,36px);}
+.public-view #captureWaterBtn {display:none;}
+@media(max-width:560px){.camera-pair.dual{grid-template-columns:minmax(0,1fr);}.overview-visuals>.video-card{height:auto;min-height:520px;}.camera-pair .video-surface{min-height:200px;}}
+  .ptz-panel { display: flex; flex-direction: column; gap: 8px; }
+  .ptz-tabs { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+  .ptz-tabs button, .ptz-button, .ptz-lens {
+    border: 1px solid rgba(0,190,255,.38); border-radius: 6px;
+    background: rgba(9,42,84,.8); color: #dcecff; font: inherit;
+  }
+  .ptz-tabs button { height: 27px; padding: 0 8px; cursor: pointer; font-size: 12px; }
+  .ptz-tabs .ptz-reconnect { margin-left: auto; font-size: 11px; }
+  .ptz-view { display: flex; flex-direction: column; gap: 8px; }
+  .ptz-controls { display: grid; grid-template-columns: minmax(96px, 1.25fr) minmax(80px, 1fr); gap: 8px; }
+  .ptz-directions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .ptz-lens-controls { display: grid; grid-template-rows: repeat(3, 32px); gap: 4px; }
+  .ptz-button { min-width: 0; height: 32px; cursor: pointer; touch-action: none; user-select: none; font-size: 18px; }
+  .ptz-lens-controls .ptz-button { font-size: 12px; }
+  .ptz-button:hover, .ptz-button.is-held { background: rgba(33,201,255,.3); border-color: #48daff; }
+  .ptz-button:focus-visible, .ptz-tabs button:focus-visible { outline: 2px solid #7ee7ff; outline-offset: 2px; }
+  .ptz-button:disabled, .ptz-lens:disabled { opacity: .42; cursor: not-allowed; }
+  .ptz-button.ptz-stop { color: #ffded6; border-color: #b46a5d; background: rgba(155,63,48,.4); font-size: 11px; }
+  .ptz-lens { width: 100%; min-width: 0; font-size: 11px; padding: 0 3px; }
+  .ptz-lens option { background: #092a54; }
+  .ptz-speed { display: flex; align-items: center; gap: 6px; color: #b9deff; font-size: 11px; }
+  .ptz-speed input { min-width: 0; flex: 1; accent-color: #21c9ff; }
+  .ptz-speed output { min-width: 20px; text-align: right; }
+  .ptz-hint { font-size: 11px; color: #83bde8; line-height: 1.4; }
+  .ptz-message { color: #b5f5d2; font-size: 12px; line-height: 1.4; min-height: 32px; overflow-wrap: anywhere; }
+  .ptz-message.error { color: #ffb3a8; }

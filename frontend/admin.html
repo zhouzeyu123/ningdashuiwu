@@ -1,0 +1,15 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>账号管理 · 水务巡检系统</title>
+<style>
+body{margin:24px auto;padding:0 20px;max-width:1100px;font:16px system-ui;background:#101b27;color:#e8eef7}header{display:flex;gap:20px;align-items:center;flex-wrap:wrap}a{color:#8ecaff}h1{font-size:24px}section{margin:24px 0;padding:20px;border:1px solid #3d5063;border-radius:12px}form{display:flex;gap:12px;flex-wrap:wrap}input,select,button{padding:9px;font:inherit;border-radius:6px;max-width:100%}button{cursor:pointer}label{display:grid;gap:6px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #3d5063}#message{min-height:24px;color:#ffcf85}.scroll{overflow:auto}.account-bar{display:flex;gap:14px;align-items:center}small{color:#a8b9cc}
+</style></head><body class="public-view">
+<header><h1>账号管理</h1><a href="/">返回巡检页面</a></header>
+<p id="message" role="status"></p>
+<section><h2>创建账号</h2><form id="createUser">
+<label>账号<input name="username" required minlength="3" maxlength="80" autocomplete="off"></label>
+<label>密码<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+<label>角色<select name="role"><option value="viewer">查看人员</option><option value="operator">操作人员</option><option value="admin">管理员</option></select></label>
+<label>设备编号<input name="devices" required maxlength="500" placeholder="robot-1，多个用逗号分隔"></label>
+<button type="submit">创建</button></form><p><small>管理员拥有完整功能；操作员可执行预定义任务；查看人员只能查看授权设备的数据。</small></p></section>
+<section><h2>已有账号</h2><div class="scroll"><table><thead><tr><th>账号</th><th>角色</th><th>设备权限</th><th>启用</th><th>操作</th></tr></thead><tbody id="users"></tbody></table></div></section>
+<section><h2>最近操作记录</h2><div class="scroll"><table><thead><tr><th>时间</th><th>账号</th><th>操作</th><th>对象</th><th>结果</th></tr></thead><tbody id="audit"></tbody></table></div></section>
+<script src="/static/security.js"></script><script src="/static/admin.js"></script></body></html>

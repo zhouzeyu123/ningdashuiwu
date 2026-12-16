@@ -1,0 +1,43 @@
+.acoustic-workspace { --ac-line:#284252; --ac-panel:#101f2b; --ac-ink:#e3eff8; --ac-muted:#a5b9c9; --ac-signal:#5eeed6; color:var(--ac-ink); }
+.acoustic-workspace [hidden] { display:none !important; }
+.acoustic-nav,.acoustic-actions,.acoustic-metrics { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.acoustic-nav,.acoustic-actions { margin:8px 0 12px; }
+.acoustic-workspace button { cursor:pointer; background:#162c3c; border:1px solid var(--ac-line); border-radius:7px; color:inherit; padding:8px 12px; font:inherit; }
+.acoustic-workspace button:hover,.acoustic-workspace button[aria-pressed=true] { background:#164a4c; border-color:#369788; }
+.acoustic-workspace button:disabled { opacity:.55; cursor:default; }
+.acoustic-workspace button.acoustic-danger { border-color:#985c52; }
+.acoustic-workspace input:not([type=checkbox]):not([type=range]),.acoustic-workspace select,.acoustic-workspace textarea { min-width:0; width:100%; box-sizing:border-box; color:var(--ac-ink); background:#0a1822; border:1px solid var(--ac-line); border-radius:6px; padding:7px; font:inherit; }
+.acoustic-workspace input[type=range] { width:100px; }
+.acoustic-workspace label { display:grid; gap:5px; font-size:13px; color:var(--ac-muted); }
+.acoustic-workspace h3,.acoustic-workspace p { margin:0 0 8px; }
+.acoustic-card { min-width:0; border:1px solid var(--ac-line); border-radius:12px; background:var(--ac-panel); padding:12px; }
+.acoustic-live { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:12px; }
+.acoustic-media { background:#07141e; min-height:160px; aspect-ratio:16/9; display:grid; place-items:center; overflow:hidden; border-radius:8px; }
+.acoustic-media video,.acoustic-media img { width:100%; height:100%; object-fit:contain; min-height:0; min-width:0; }
+.acoustic-metrics { margin-top:10px; }
+.acoustic-metric { background:#0c1924; border-radius:8px; padding:7px 10px; min-width:92px; display:grid; gap:3px; font-size:12px; color:var(--ac-muted); }
+.acoustic-metric strong { color:var(--ac-signal); font-size:16px; font-variant-numeric:tabular-nums; }
+.acoustic-charts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.acoustic-chart { border:1px solid var(--ac-line); border-radius:9px; overflow:hidden; background:#09151f; padding:6px; }
+.acoustic-chart header { display:flex; align-items:center; justify-content:space-between; gap:5px; color:var(--ac-muted); font-size:12px; }
+.acoustic-chart canvas { display:block; width:100%; height:106px; }
+.acoustic-chart[data-stale="true"] canvas, .overview-charts canvas[data-stale="true"] { opacity:.42; }
+.acoustic-chart[data-stale="true"] header::after { content:"数据过期"; color:#ffd59f; white-space:nowrap; }
+.acoustic-chart select { max-width:90px; }
+.acoustic-status,.acoustic-workspace small { color:var(--ac-muted); font-size:12px; }
+.acoustic-status[data-error=true] { color:#ffb4a6; }
+.acoustic-forms { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:10px 0; }
+.acoustic-forms textarea { min-height:118px; resize:vertical; }
+.acoustic-forms label:has(textarea) { grid-column:1/-1; }
+.acoustic-workspace pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:360px; overflow:auto; background:#081620; border-radius:6px; padding:8px; }
+.acoustic-workspace table { width:100%; border-collapse:collapse; margin:8px 0; }
+.acoustic-workspace th,.acoustic-workspace td { padding:5px 7px; text-align:left; border-bottom:1px solid var(--ac-line); }
+.acoustic-workspace a { color:var(--ac-signal); }
+.acoustic-records { margin-top:10px; }
+.acoustic-stats { max-height:275px; overflow:auto; margin-bottom:12px; }
+.acoustic-stats div { display:grid; grid-template-columns:minmax(85px,190px) minmax(70px,1fr) 44px; gap:8px; align-items:center; margin:4px 0; }
+.acoustic-stats progress { width:100%; accent-color:var(--ac-signal); }
+#acousticChartControls { margin-top:11px; font-size:13px; color:var(--ac-muted); }
+#acousticChartControls label { display:inline-flex; margin:3px 12px 3px 0; }
+@media(max-width:1080px) { .acoustic-live { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:650px) { .acoustic-forms,.acoustic-charts { grid-template-columns:minmax(0,1fr); } .acoustic-workspace table { font-size:12px; } }

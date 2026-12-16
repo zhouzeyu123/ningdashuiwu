@@ -1,0 +1,54 @@
+{
+  "floors": [
+    {
+      "floorId": "F1",
+      "displayName": "一层",
+      "mapId": 0,
+      "requireGrid": true,
+      "resolution": 0.1,
+      "origin": [
+        -52.7,
+        -56.0,
+        0.0
+      ],
+      "width": 1366,
+      "height": 1123,
+      "image": "F1.png",
+      "zMin": -1.2,
+      "zMax": 1.2
+    },
+    {
+      "floorId": "F2",
+      "displayName": "二层",
+      "mapId": 1,
+      "resolution": 0.1,
+      "origin": [
+        -22.6,
+        -23.3,
+        0.0
+      ],
+      "width": 518,
+      "height": 374,
+      "image": "F2.png",
+      "zMin": 1.5,
+      "zMax": 3.8
+    },
+    {
+      "floorId": "110-20261214-160518",
+      "displayName": "110 · 12/14 16:05",
+      "mapId": "110-20261214-160518",
+      "navigationMapId": 0,
+      "requireGrid": true,
+      "localOnly": false,
+      "resolution": 0.1,
+      "origin": [
+        -52.7,
+        -4.1
+      ],
+      "width": 589,
+      "height": 493,
+      "image": "110-20261214-160518.png"
+    }
+  ],
+  "defaultFloorId": "110-20261214-160518"
+}
