@@ -2178,8 +2178,17 @@ const MapView = (() => {
     const location = document.getElementById('dogLocation');
     const coord = document.getElementById('dogCoord');
     if (battery) battery.textContent = pose?.electricity >= 0 ? `${pose.electricity}%` : '--';
-    if (motion) motion.textContent = pose?.motionState >= 0 ? `状态 ${pose.motionState}` : '离线';
-    if (location) location.textContent = pose?.valid ? '正常' : pose?.motionState >= 0 ? '丢失' : '离线';
+    if (motion) motion.textContent = robotMotionLabel(pose?.motionState);
+    const live = document.getElementById('teleopLive');
+    if (live) {
+      const state = pose?.motionState;
+      const speed = Number.isFinite(pose?.speed) ? ` · 速度 ${pose.speed.toFixed(2)} 米/秒` : '';
+      const hint = state === 4 || state === 16 ? '按住方向键移动' :
+        state === 2 || state === 3 ? '站立时方向键无效' :
+        state === 0 ? '趴下时方向键无效' : state === 6 ? '请现场核对急停及机身状态' : '';
+      live.textContent = `真机 · ${robotMotionLabel(state)}${speed}${hint ? ' · ' + hint : ''}`;
+    }
+    if (location) location.textContent = pose?.valid ? '有上报' : pose?.motionState >= 0 ? '丢失' : '离线';
     if (coord) coord.textContent = pose?.valid ? `${pose.posX.toFixed(1)}, ${pose.posY.toFixed(1)}` : '无定位';
   }
 
@@ -2360,7 +2369,10 @@ const MapView = (() => {
     };
   }
 
-  return { resizeCanvas, fitMap, subscribePose };
+  function reconnectPose() {
+    if (poseSubscribers.size && !robotWs) toggleRobot(true);
+  }
+  return { resizeCanvas, fitMap, subscribePose, reconnectPose };
 })();
 
 // ==================== 取点地图（与总览共用实时定位）====================
@@ -2377,6 +2389,8 @@ const MapPicker = (() => {
   const poseBtn = document.getElementById('pickerPoseBtn');
   const headerMapId = document.getElementById('pickerHeaderMapId');
   const robotMapLabel = document.getElementById('pickerRobotMap');
+  const poseNote = document.getElementById('pickerPoseNote');
+  const selectionTitle = document.getElementById('pickerSelectionTitle');
   const statusEl = document.getElementById('pickerStatus');
   const closeBtn = document.getElementById('closePickerBtn');
   const cancelBtn = document.getElementById('cancelPickerBtn');
@@ -2414,7 +2428,12 @@ const MapPicker = (() => {
   };
   const cancelNavigationBtn = document.getElementById('cancelNavigationBtn');
   const navHint = document.getElementById('pickerNavHint');
+  const pointClearance = document.getElementById('pickerPointClearance');
+  const routeClearance = document.getElementById('pickerRouteClearance');
+  const clearanceLegend = document.getElementById('clearanceLegend');
   const navProgress = document.getElementById('pickerNavProgress');
+  const navNotice = document.getElementById('pickerNavNotice');
+  const defaultNavNotice = navNotice.textContent;
   const resultEls = {
     floorId: document.getElementById('pickerResultFloorId'),
     mapId: document.getElementById('pickerResultMapId'),
@@ -2438,10 +2457,13 @@ const MapPicker = (() => {
   let pickerMapImage = null;
   let pickerLoadId = 0;
   let waypoints = [];
+  let minClearanceM = null;
+  let warningClearanceM = null;
   let waypointRequest = null;
   let activeAction = null;
   let navCheckRequired = false;
   let checkingNav = false;
+  let perceptionIssue = '';
   let routeMode = false;
   let routes = [];
   let routeLoadError = '';
@@ -2569,20 +2591,89 @@ const MapPicker = (() => {
     return '';
   }
 
-  function minimumNavBattery() {
-    return robotPose?.navigationMinBattery === 8 ? 8 : 20;
+  // 净空来自本地图的静态栅格，不能据此判断现场感知或运动安全。
+  function readWaypointData(data) {
+    waypoints = data.waypoints;
+    minClearanceM = Number.isFinite(data.minClearanceM) && data.minClearanceM > 0 ? data.minClearanceM : null;
+    warningClearanceM = Number.isFinite(data.warningClearanceM) ? data.warningClearanceM : null;
+  }
+
+  function clearanceBlocked(point) {
+    if (typeof point?.blocked === 'boolean') return point.blocked;
+    return minClearanceM != null && Number.isFinite(point?.clearanceM) && point.clearanceM <= minClearanceM;
+  }
+
+  function clearanceCaution(point) {
+    if (typeof point?.caution === 'boolean') return point.caution;
+    return warningClearanceM != null && Number.isFinite(point?.clearanceM)
+      && point.clearanceM < warningClearanceM && !clearanceBlocked(point);
+  }
+
+  function clearanceDistance(point) {
+    const value = point?.clearanceM;
+    if (!Number.isFinite(value)) return '';
+    if (value >= 1.5) return '≥1.500';
+    // 保留毫米精度。若四舍五入会把未达标的值显示成阈值，明确标成小于。
+    const rounded = value.toFixed(3);
+    if (minClearanceM != null && value < minClearanceM && Number(rounded) >= minClearanceM) {
+      return `<${minClearanceM.toFixed(3)}`;
+    }
+    return rounded;
+  }
+
+  function clearanceReason() {
+    return '机身转向范围与图上障碍、未知区或边界重叠';
+  }
+
+  function clearanceMessage(points) {
+    const ids = new Set(points.filter(clearanceBlocked).map(point => point.id));
+    if (!ids.size) return '';
+    const names = waypoints.flatMap((point, i) => ids.has(point.id) ? [`P${i + 1}`] : []);
+    const labels = names.length > 3 ? `${names.slice(0, 3).join('、')} 等 ${names.length} 点` : names.join('、');
+    return `${labels} ${clearanceReason()}，禁止导航`;
+  }
+
+  function clearanceOption(point, label, value) {
+    const blocked = clearanceBlocked(point);
+    const distance = clearanceDistance(point);
+    const tag = blocked ? '近障' : clearanceCaution(point) ? '提醒' : '';
+    const prefix = tag ? `[${tag}${distance ? ' ' + distance + 'm' : ''}] ` : '';
+    const option = new Option(prefix + label, value);
+    if (blocked) option.className = 'near-obstacle';
+    if (distance) option.title = `静态图净空 ${distance} 米${blocked ? '，' + clearanceReason() : ''}`;
+    return option;
+  }
+
+  function showClearance(element, points) {
+    const warning = clearanceMessage(points);
+    const distances = points.filter(point => Number.isFinite(point?.clearanceM));
+    const closest = distances.reduce((best, point) =>
+      !best || point.clearanceM < best.clearanceM ? point : best, null);
+    const metric = points.length > 1 ? '各点最小净空' : '静态图净空';
+    const caution = !warning && points.some(clearanceCaution);
+    element.classList.toggle('blocked', Boolean(warning));
+    element.classList.toggle('caution', caution);
+    element.hidden = !points.length || !points[0] || (!warning && minClearanceM == null && !closest);
+    if (warning) element.textContent = closest && clearanceBlocked(closest)
+      ? `${warning}（${metric} ${clearanceDistance(closest)} 米）` : warning;
+    else if (distances.length !== points.length || !closest) element.textContent = '未读取全部点位的静态净空，请核对地图和现场。';
+    else if (caution) element.textContent = `${metric} ${clearanceDistance(closest)} 米，仅提醒，请留意转弯空间。`;
+    else element.textContent = `${metric} ${clearanceDistance(closest)} 米，仅供地图核对。`;
+    return warning;
   }
 
   function routeIssue(points, initializing = false) {
-    if (checkingNav) return '正在核对任务和速度…';
-    if (navCheckRequired) return '请先点左侧「检查状态」，确认导航空闲且已停稳';
+    if (checkingNav) return '正在只读核对任务、速度和停避障状态…';
+    const power = window.navPreflight.powerIssue(robotPose);
+    if (power) return power;
+    if (navCheckRequired) return perceptionIssue || '请点左侧「检查状态」，核实导航、速度及停避障状态';
     if (heightEdited()) return '点位高度已修改，请先保存高度或重新选择原点位';
+    const warning = !initializing && clearanceMessage(points);
+    if (warning) return warning;
     const issue = liveIssue(initializing);
     if (issue) return issue;
-    if (!initializing && Number.isFinite(robotPose.electricity) && robotPose.electricity < minimumNavBattery()) {
-      return robotPose.electricity < 0 ? '暂未收到有效电量，不能开始导航'
-        : `当前电量 ${robotPose.electricity}%，低于 ${minimumNavBattery()}%，请充电后再导航`;
-    }
+    const battery = !initializing && window.navPreflight.batteryIssue(robotPose);
+    if (battery) return battery;
     let previousZ = robotPose.posZ;
     for (const [index, point] of points.entries()) {
       const name = points.length > 1 ? `第 ${index + 1} 点` : '所选点';
@@ -2610,26 +2701,29 @@ const MapPicker = (() => {
     sendNavBtn.disabled = busy || routeMode || Boolean(single);
     initPoseBtn.title = init || '仅当所选点就是机器狗实际位置时使用';
     sendNavBtn.title = single || '仅前往所选点';
-    const hint = (selectedNavTarget && single) || liveIssue();
-    navHint.textContent = hint || '单点导航只前往所选点。多点巡检请切换到「路线」。';
+    const pointWarning = showClearance(pointClearance, [pickerTarget]);
+    const hint = (selectedNavTarget && single !== pointWarning && single) || liveIssue();
+    navHint.textContent = hint || (pointWarning ? '仍可编辑、保存或删除点位。' : '单点导航只前往所选点。多点巡检请切换到「路线」。');
     navHint.style.color = hint ? '#ffd166' : '#b9e8ff';
     resultEls.ready.textContent = single || '可确认单点导航';
     resultEls.ready.title = resultEls.ready.textContent;
     const saved = selectedRoute();
+    const routeWarning = showClearance(routeClearance, pointsInOrder(draftIds));
     const multi = routeLoadError || draftIssue() || (!saved || routeChanged() ? '请先保存路线，再执行' :
       routeIssue(pointsInOrder(saved.waypointIds)));
     navigateSavedBtn.disabled = busy || !routeMode || Boolean(multi);
     navigateSavedBtn.title = multi || '依次前往所选路线的全部点位';
     navigateSavedBtn.textContent = saved && !routeChanged() ? `执行路线（${saved.waypointIds.length} 步）` : '执行路线';
-    const lowBattery = robotPose?.electricity >= minimumNavBattery() && robotPose.electricity <= 25;
-    routeUI.hint.textContent = multi || (lowBattery
-      ? `电量 ${robotPose.electricity}%，${robotPose.electricity < 10 ? '已低于 10%，请立即充电' : '建议先充电'}。低于 ${minimumNavBattery()}% 不再发点。`
-      : '从第 1 步开始，真机确认到达后才发送下一步。');
+    const lowBattery = window.navPreflight.batteryNotice(robotPose);
+    routeUI.hint.textContent = routeWarning && multi === routeWarning ? '可编辑路线，请移除或更换标红的点位。' : multi || lowBattery || '从第 1 步开始，真机确认到达后才发送下一步。';
     routeUI.hint.style.color = multi || lowBattery ? '#ffd166' : '#b9e8ff';
   }
 
   function updatePickerResultPanel(editingZ = false) {
     const hasTarget = Boolean(pickerTarget);
+    const selectedIndex = pickerTarget?.id ? waypoints.findIndex(point => point.id === pickerTarget.id) : -1;
+    selectionTitle.textContent = selectedIndex >= 0 ? `所选点 P${selectedIndex + 1} · 已保存`
+      : hasTarget ? '所选点 · 取点结果' : '取点结果';
     const hasZ = hasTarget && Number.isFinite(pickerTarget.posZ);
     const mapLabel = pickerFloor?.localOnly ? '未绑定' : navigationMapId(pickerFloor) ?? '--';
     if (headerMapId) headerMapId.textContent = mapLabel;
@@ -2643,7 +2737,8 @@ const MapPicker = (() => {
     if (resultEls.yawRad) resultEls.yawRad.textContent = hasTarget ? fmtPickerNumber(pickerTarget.angleYaw) : '--';
     if (resultEls.yawDeg) resultEls.yawDeg.textContent = hasTarget ? Number(pickerTarget.yawDeg || 0).toFixed(2) : '--';
     if (resultEls.zSource) resultEls.zSource.textContent = hasTarget ? pickerTarget.zSource : '--';
-    if (resultEls.areaType) resultEls.areaType.textContent = hasTarget ? pickerTarget.areaType : '未检测';
+    if (resultEls.areaType) resultEls.areaType.textContent = clearanceBlocked(pickerTarget) ? '静态图净空不足' :
+      hasTarget ? pickerTarget.areaType : '未检测';
     if (resultEls.ready) {
       const checkZ = hasZ && (pickerTarget.posZ < pickerFloor.zMin || pickerTarget.posZ > pickerFloor.zMax);
       resultEls.ready.style.color = checkZ ? '#ffd166' : '';
@@ -2684,12 +2779,16 @@ const MapPicker = (() => {
   }
 
   function renderWaypointList() {
+    const riskCount = waypoints.filter(clearanceBlocked).length;
+    clearanceLegend.hidden = !riskCount;
+    const limit = minClearanceM != null ? ` · 转向半径约 ${minClearanceM.toFixed(3)} 米` : '';
+    clearanceLegend.textContent = `红圈标出 ${riskCount} 个静态净空不足的点${limit}`;
     const options = waypoints.map((point, index) =>
-      new Option(`${index + 1}.  X ${fmtTargetNumber(point.posX)}   Y ${fmtTargetNumber(point.posY)}   Z ${fmtTargetNumber(point.posZ)}`, point.id)
+      clearanceOption(point, `P${index + 1} · ${pointCoordinates(point)}`, point.id)
     );
     if (!options.length) options.push(new Option('暂无点位', ''));
     savedPointsSelect.replaceChildren(...options);
-    const choices = waypoints.map((point, index) => new Option(`P${index + 1} · ${pointCoordinates(point)}`, point.id));
+    const choices = waypoints.map((point, index) => clearanceOption(point, `P${index + 1} · ${pointCoordinates(point)}`, point.id));
     if (!choices.length) choices.push(new Option('请先在点位页保存点位', ''));
     routeUI.point.replaceChildren(...choices);
     updateWaypointControls();
@@ -2743,7 +2842,7 @@ const MapPicker = (() => {
     updatePickerResultPanel();
     try {
       const data = await waypointRequest;
-      waypoints = data.waypoints;
+      readWaypointData(data);
       if (remove) clearPickerTarget();
       else selectSavedWaypoint(data.id);
       renderWaypointList();
@@ -2822,7 +2921,7 @@ const MapPicker = (() => {
   function renderSteps(index = 0) {
     const options = pointsInOrder(draftIds).map((point, i) => {
       const label = point ? `P${waypoints.indexOf(point) + 1}   ${pointCoordinates(point)}` : '点位已失效';
-      return new Option(`${i + 1}.   ${label}`, i);
+      return clearanceOption(point, `${i + 1}.   ${label}`, i);
     });
     if (!options.length) options.push(new Option('在上方选点，点击「加入路线」', ''));
     routeUI.steps.replaceChildren(...options);
@@ -2836,7 +2935,11 @@ const MapPicker = (() => {
     selectedRouteId = saved?.id ?? null;
     draftIds = saved ? [...saved.waypointIds] : [];
     routeUI.name.value = saved?.name ?? '';
-    const options = routes.map(route => new Option(`${route.name} · ${route.waypointIds.length} 步`, route.id));
+    const options = routes.map(route => {
+      const points = pointsInOrder(route.waypointIds);
+      const tag = points.some(clearanceBlocked) ? '[净空不足] ' : points.some(clearanceCaution) ? '[提醒] ' : '';
+      return new Option(`${tag}${route.name} · ${route.waypointIds.length} 步`, route.id);
+    });
     if (!saved) options.unshift(new Option('新路线 · 尚未保存', ''));
     routeUI.select.replaceChildren(...options);
     routeUI.select.value = selectedRouteId ?? '';
@@ -2853,6 +2956,7 @@ const MapPicker = (() => {
     if (routeMode === showRoutes || activeAction || waypointRequest || pickerPickingYaw) return;
     if (showRoutes && heightEdited()) return setPickerStatus('请先保存点位高度，或重新选择原点位以撤销修改。', 'busy');
     if (!showRoutes && !mayDiscardRoute()) return;
+    if (checkingNav) setPickerStatus('已切换页面，请重新检查当前选择。');
     routeMode = showRoutes;
     setPickerMode('browse');
     routeUI.pointsTab.setAttribute('aria-pressed', String(!routeMode));
@@ -3045,13 +3149,51 @@ const MapPicker = (() => {
     ctx.restore();
   }
 
+  // 仅作读图提示。检查上报中心所在格和相邻格，不使用屏幕缩放后的图像。
+  const gridSample = document.createElement('canvas');
+  gridSample.width = gridSample.height = 3;
+  const gridContext = gridSample.getContext('2d', { willReadFrequently: true });
+  function nearStaticBlackCell({ u, v }) {
+    if (!gridContext || pickerMapImage.naturalWidth !== pickerFloor.width
+        || pickerMapImage.naturalHeight !== pickerFloor.height) return false;
+    const left = Math.floor(u) - 1, top = Math.floor(v) - 1;
+    gridContext.clearRect(0, 0, 3, 3);
+    gridContext.drawImage(pickerMapImage, -left, -top);
+    let pixels;
+    try {
+      pixels = gridContext.getImageData(0, 0, 3, 3).data;
+    } catch {
+      return false; // 跨域图片仍可显示坐标
+    }
+    for (let i = 0; i < 9; i++) {
+      const k = i * 4;
+      if (pixels[k + 3] !== 255 || pixels[k] || pixels[k + 1] || pixels[k + 2]) continue;
+      const x = left + i % 3, y = top + Math.floor(i / 3);
+      if (Math.hypot(Math.max(x - u, u - x - 1, 0), Math.max(y - v, v - y - 1, 0)) < 1) return true;
+    }
+    return false;
+  }
+
   function updateRobotMapLabel() {
     const floor = floors.find(item => robotPoseIsOnFloor(robotPose, item));
+    const here = pickerRobotImagePoint();
+    const nearBlack = here && nearStaticBlackCell(here);
+    poseNote.classList.toggle('warn', Boolean(nearBlack));
+    poseNote.textContent = nearBlack ? '上报中心距静态黑格不足一格，请先核对现场位置和朝向'
+      : here ? '绿箭头表示上报位置，请对照现场核实' : '当前地图暂无可显示的真机位置';
+    if (here) {
+      const { posX, posY, posZ, yawRad } = robotPose;
+      const heading = (yawRad * 180 / Math.PI).toFixed(1);
+      robotMapLabel.textContent = `真机上报 · X ${posX.toFixed(2)}  Y ${posY.toFixed(2)}  Z ${posZ.toFixed(3)} 米 · 朝向 ${heading}°`;
+      robotMapLabel.style.color = '#9df0bf';
+      return;
+    }
     let text;
     if (!robotPose) text = '未收到定位';
     else if (!robotPose.valid) text = robotPose.motionState >= 0 ? '定位丢失' : '离线';
-    else if (floor === pickerFloor && floor) text = `${robotPose.grid ? '栅格匹配' : '定位正常'} · Z ${fmtTargetNumber(robotPose.posZ)} 米`;
-    else if (robotPose.grid) text = floor ? `位于 ${floor.displayName}` : '当前地图未确认';
+    else if (performance.now() - poseReceivedAt >= robotPoseTimeoutMs) text = '上报已过期';
+    else if (floor === pickerFloor && floor) text = pickerMapImage ? '无法显示上报位姿' : '等待地图';
+    else if (robotPose.grid) text = floor ? `上报栅格对应 ${floor.displayName}` : '当前地图未确认';
     else if (robotPose.mapId != null) text = `${floor?.displayName || '未配置'} · 上报 ID ${robotPose.mapId}`;
     else text = floor ? `${floor.displayName} · 按高度推测` : '无法按高度判层';
     robotMapLabel.textContent = `机器狗 · ${text}`;
@@ -3073,18 +3215,41 @@ const MapPicker = (() => {
     const top = Math.min(...ys), bottom = Math.max(...ys);
     const minimumSpan = 6 / pickerFloor.resolution;
     const legend = routeUI.legend.offsetHeight + 12;
+    const topInset = clearanceLegend.hidden ? 0 : clearanceLegend.offsetHeight + 10;
     pickerScale = Math.max(0.05, Math.min(24, (canvas.width - 100) / Math.max(minimumSpan, right - left),
-      (canvas.height - legend - 78) / Math.max(minimumSpan, bottom - top)));
+      (canvas.height - legend - topInset - 78) / Math.max(minimumSpan, bottom - top)));
     pickerOffsetX = (canvas.width - (right + left) * pickerScale) / 2;
-    pickerOffsetY = (canvas.height - legend - (bottom + top) * pickerScale) / 2;
+    pickerOffsetY = (canvas.height - legend + topInset - (bottom + top) * pickerScale) / 2;
     renderPickerMap();
+  }
+
+  function drawClearanceWarnings() {
+    if (clearanceLegend.hidden) return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(237, 28, 65, .22)';
+    const radius = minClearanceM == null ? 12 : minClearanceM * pickerScale / pickerFloor.resolution;
+    for (const point of waypoints) {
+      if (!clearanceBlocked(point)) continue;
+      const { u, v } = floorMapToImage(pickerFloor, point.posX, point.posY);
+      const { x, y } = pickerImageToScreen(u, v);
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = '#c3123b';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   function drawRouteOverlay(robotImagePoint) {
     const positions = new Map();
     waypoints.forEach((point, i) => {
       const { u, v } = floorMapToImage(pickerFloor, point.posX, point.posY);
-      positions.set(point.id, { ...pickerImageToScreen(u, v), label: `P${i + 1}`, steps: [] });
+      positions.set(point.id, { ...pickerImageToScreen(u, v), label: `P${i + 1}`, steps: [], blocked: clearanceBlocked(point) });
     });
     ctx.save();
     ctx.lineJoin = ctx.lineCap = 'round';
@@ -3139,16 +3304,17 @@ const MapPicker = (() => {
       const radius = chosen ? Math.max(12, ctx.measureText(order).width / 2 + 5) : 5;
       ctx.beginPath();
       ctx.ellipse(p.x, p.y, radius, chosen ? 12 : 5, 0, 0, 2 * Math.PI);
-      ctx.fillStyle = highlighted === id ? '#ffb429' : chosen ? '#154598' : '#587086';
+      ctx.fillStyle = p.blocked ? '#c3123b' : highlighted === id ? '#ffb429' : chosen ? '#154598' : '#587086';
       ctx.fill();
       ctx.strokeStyle = '#0b1b35';
       ctx.lineWidth = 2;
       ctx.stroke();
       if (chosen) {
-        ctx.fillStyle = highlighted === id ? '#0b1b35' : '#ffffff';
+        ctx.fillStyle = highlighted === id && !p.blocked ? '#0b1b35' : '#ffffff';
         ctx.fillText(order, p.x, p.y);
       }
       ctx.lineWidth = 4;
+      if (p.blocked) ctx.strokeStyle = '#9f0d31';
       ctx.strokeText(p.label, p.x, p.y - (chosen ? 23 : 14));
       ctx.fillStyle = '#ffffff';
       ctx.fillText(p.label, p.x, p.y - (chosen ? 23 : 14));
@@ -3178,6 +3344,7 @@ const MapPicker = (() => {
     ctx.lineWidth = 2 / Math.max(pickerScale, 0.01);
     ctx.strokeRect(0, 0, pickerFloor.width, pickerFloor.height);
     ctx.restore();
+    drawClearanceWarnings();
     if (routeMode) {
       drawRouteOverlay(robotImagePoint);
       return;
@@ -3190,12 +3357,14 @@ const MapPicker = (() => {
     waypoints.forEach((point, index) => {
       const { u, v } = floorMapToImage(pickerFloor, point.posX, point.posY);
       const { x, y } = pickerImageToScreen(u, v);
+      ctx.strokeStyle = clearanceBlocked(point) ? '#a30f31' : '#061f42';
+      ctx.fillStyle = clearanceBlocked(point) ? '#fff' : '#9df0bf';
       ctx.beginPath();
       ctx.arc(x, y, 5, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fill();
-      ctx.strokeText(String(index + 1), x + 8, y - 7);
-      ctx.fillText(String(index + 1), x + 8, y - 7);
+      ctx.strokeText(`P${index + 1}`, x + 8, y - 7);
+      ctx.fillText(`P${index + 1}`, x + 8, y - 7);
     });
     ctx.restore();
     if (pickerPickingYaw && pickerPickStart && pickerPickEnd) {
@@ -3381,12 +3550,14 @@ const MapPicker = (() => {
     if (!floor) return false;
     const loadId = ++pickerLoadId;
     pickerFloor = floor;
-    updateRobotMapLabel();
     pickerMapImage = null;
+    updateRobotMapLabel();
     pickerDragging = false;
     pickerDragStart = null;
     canvasWrap.style.cursor = '';
     waypoints = [];
+    minClearanceM = null;
+    warningClearanceM = null;
     routes = [];
     routeLoadError = '';
     statusEl.textContent = '';
@@ -3412,7 +3583,8 @@ const MapPicker = (() => {
       return false;
     }
     pickerMapImage = image.value;
-    if (points.status === 'fulfilled') waypoints = points.value.waypoints;
+    updateRobotMapLabel();
+    if (points.status === 'fulfilled') readWaypointData(points.value);
     if (savedRoutes.status === 'fulfilled' && Array.isArray(savedRoutes.value.routes)) routes = savedRoutes.value.routes;
     else routeLoadError = `路线读取失败：${savedRoutes.reason?.message || '接口响应无效'}，请重新加载地图`;
     renderWaypointList();
@@ -3435,11 +3607,30 @@ const MapPicker = (() => {
       poseReceivedAt = receivedAt;
       updateRobotMapLabel();
       updateNavTargetPanel();
-      if (activeAction?.navigating && !activeAction.stopReason) {
-        const issue = liveIssue();
-        if (issue) {
-          activeAction.stopReason = issue;
-          navProgress.textContent = `${issue}。不再发送后续点，请取消导航并核实机器狗状态。`;
+      const run = activeAction;
+      if (run?.navigating && !run.stopReason) {
+        // A missing telemetry sample is not a valid live pose. Never dispatch from stale data.
+        const missing = !pose || (pose.motionState === -1 && !pose.valid && pose.mapId == null && !pose.grid);
+        const now = performance.now();
+        if (missing) run.poseDeadline ??= now + robotPoseTimeoutMs;
+        if (run.poseDeadline != null && now >= run.poseDeadline) {
+          run.stopReason = '实时定位通信超时';
+        } else if (!missing) {
+          run.poseDeadline = null;
+          run.stopReason = liveIssue();
+        }
+        if (run.stopReason) {
+          navProgress.textContent = `${run.stopReason}。不再发送后续点，请取消导航并核实机器狗状态。`;
+          setPickerStatus(navProgress.textContent, 'error');
+          navNotice.textContent = defaultNavNotice;
+        } else {
+          const text = missing ? '等待实时定位更新，暂不发送下一点。'
+            : window.navPreflight.progress(run, pose.navHandoff);
+          if (text && text !== navProgress.textContent) {
+            navProgress.textContent = text;
+            setPickerStatus(text, 'busy');
+          }
+          navNotice.textContent = pose?.navWarning ? `提醒 · ${pose.navWarning}，请现场监护。` : defaultNavNotice;
         }
       }
       if (!modal.hidden) renderPickerMap();
@@ -3501,6 +3692,7 @@ const MapPicker = (() => {
     activeAction = action;
     if (action) setPickerMode('browse');
     navProgress.parentElement.hidden = !action?.navigating;
+    navNotice.textContent = defaultNavNotice;
     cancelNavigationBtn.disabled = !action?.navigating;
     updatePickerResultPanel();
     resizePickerCanvas();
@@ -3521,11 +3713,19 @@ const MapPicker = (() => {
       if (!response.ok || data.ok !== true) {
         const error = new Error(data.error || data.message || `请求失败（HTTP ${response.status}）`);
         error.notSent = data.sent === false;
+        error.stopped = data.stopped === true;
+        error.stopUnconfirmed = data.stopped === false;
+        error.checkRequired = data.checkRequired === true;
+        if (url === '/api/nav/point' && error.notSent && window.navPreflight.lowOnly(data)) {
+          error.checkRequired = true;
+          error.recheckStart = true;
+          error.message = window.navPreflight.describeLow(data);
+        }
         throw error;
       }
       return data;
     } catch (error) {
-      if (error.name === 'AbortError') throw new Error('等待真机响应超时');
+      if (error.name === 'AbortError') throw new Error('等待后台响应超时，未自动重发请求');
       throw error;
     } finally {
       clearTimeout(timer);
@@ -3542,7 +3742,9 @@ const MapPicker = (() => {
   async function initializeRobotPose() {
     const target = selectedNavTarget;
     if (routeMode || activeAction || waypointRequest || !pickerMapImage || pickerPickingYaw || routeIssue([target], true)) return;
-    if (!window.confirm(`将重设机器狗的真实定位。\n${pickerFloor.displayName} · ${targetSummary(target)}\n请核对这是机器狗当前的实际位置、高度和朝向。确认开机定位？`)) return;
+    const index = target.id ? waypoints.findIndex(point => point.id === target.id) : -1;
+    const source = index >= 0 ? `已保存的 P${index + 1}` : '所选点';
+    if (!window.confirm(`将用${source}重设机器狗定位。\n${pickerFloor.displayName} · ${targetSummary(target)}\n请核实机身中心就在此处，且高度和机头朝向一致。若有偏差，请取消后在实际位置按住鼠标向机头方向拖动。\n确认重设定位？`)) return;
     const issue = routeIssue([target], true);
     if (issue) return setPickerStatus(issue, 'error');
     setActiveAction({ navigating: false });
@@ -3557,21 +3759,73 @@ const MapPicker = (() => {
     }
   }
 
-  async function checkNavigation() {
+  function checkTargetQuery() {
+    if (!pickerFloor || pickerFloor.localOnly || !Number.isInteger(navigationMapId(pickerFloor))) return '';
+    const params = new URLSearchParams({floorId: pickerFloor.floorId, mapId: navigationMapId(pickerFloor)});
+    if (routeMode) {
+      if (!selectedRoute() || routeChanged() || draftIssue() || routeLoadError) return '';
+      params.set('routeId', selectedRouteId);
+    } else {
+      if (!selectedNavTarget || !pointInsideFloor(selectedNavTarget, pickerFloor)) return '';
+      params.set('posX', selectedNavTarget.posX);
+      params.set('posY', selectedNavTarget.posY);
+    }
+    return '?' + params.toString();
+  }
+
+  function pointLabel(id) {
+    const index = waypoints.findIndex(p => p.id === id);
+    return index >= 0 ? `P${index + 1}` : '目标点';
+  }
+
+  async function checkNavigation(afterRejection = false) {
     if (checkingNav || activeAction) return;
+    MapView?.reconnectPose();
     checkingNav = true;
-    navCheckRequired = true;
+    const prefix = afterRejection === true ? '首个目标未发送。' : '';
+    setPickerStatus(prefix + '只读检查任务、速度和停避障状态，不发送运动指令。', 'busy');
     updateNavTargetPanel();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 14000);
+    const query = checkTargetQuery(), routesTab = routeMode, loadId = pickerLoadId;
+    const sameSelection = () => !modal.hidden && loadId === pickerLoadId && routesTab === routeMode && query === checkTargetQuery();
     try {
-      const response = await fetch('/api/nav/status', { cache: 'no-store', signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      navCheckRequired = data.stopped !== true;
-      setPickerStatus(data.message || '未确认导航空闲，请核实现场状态', navCheckRequired ? 'error' : 'ok');
+      const data = await window.navPreflight.check(query, controller.signal, sameSelection,
+        text => setPickerStatus(prefix + text, 'busy'));
+      if (!sameSelection()) return;
+      const factory = window.navPreflight.factoryFeedback(data, robotPose);
+      if (factory) {
+        perceptionIssue = factory.issue;
+        navCheckRequired = Boolean(factory.issue);
+        setPickerStatus(prefix + factory.message, factory.level);
+        return;
+      }
+      const lowOnly = data.stopped === true && window.navPreflight.lowOnly(data);
+      perceptionIssue = '';
+      if (data.powerIssue) perceptionIssue = '电源状态恢复后，请点「检查状态」重新采样';
+      else if (data.obstacle === true) perceptionIssue = data.reason || '导航报警，请核实现场并重新检查。';
+      else if (lowOnly) perceptionIssue = '请核对腿边、拖线和地面物品，处理后再检查';
+      else if (data.stopped === true && !window.navPreflight.clear(data)) perceptionIssue = '感知未就绪，请排查后重新检查。';
+      navCheckRequired = !window.navPreflight.clear(data);
+      const distance = Number.isFinite(data.nearestM) ? `，最近距离 ${data.nearestM.toFixed(2)} 米` : '';
+      const summary = data.stopped === true ? '任务空闲，速度检查通过' : '未确认导航空闲及停稳';
+      const message = window.navPreflight.powerIssue(data) || (lowOnly ? window.navPreflight.describeLow(data) :
+        data.message || `${summary}${distance}。${perceptionIssue || data.warning || ''}`);
+      const check = !data.powerIssue && query && (data.targetCheck || (data.stopped && {
+        error: '当前后台未返回目标采样，仅核对了机身状态',
+      }));
+      const detail = window.navPreflight.describeStops(check, routesTab ? draftIds : null,
+        id => pointLabel(id ?? selectedNavTarget?.id));
+      const caution = lowOnly || data.warning || check?.error || (Array.isArray(check?.points) && check.points.some(p => p?.hits > 0));
+      const feedback = !navCheckRequired && !caution && afterRejection === true ? '。机身复查已通过，需重新确认执行。' : '';
+      const policy = window.navPreflight.policyLabel(data) || '只读检查';
+      setPickerStatus(`${prefix}${policy} · ${message}${feedback}${detail ? '。' + detail : ''}`, navCheckRequired ? 'error' : caution ? 'busy' : 'ok');
     } catch (error) {
-      setPickerStatus('未能确认导航状态，请检查连接并核实现场状态。', 'error');
+      if (sameSelection()) {
+        navCheckRequired = true;
+        perceptionIssue = '';
+        setPickerStatus(prefix + '未能确认导航状态，请检查连接并核实现场状态。', 'error');
+      }
     } finally {
       clearTimeout(timer);
       checkingNav = false;
@@ -3582,23 +3836,34 @@ const MapPicker = (() => {
   function cancelNavigation() {
     const run = activeAction;
     if (!run?.navigating || run.cancelling || run.stopped) return;
-    // 首先封住下一点，即使当前点恰好到达也不继续。
+    // Immediately close the route locally, even if the /point response wins the race.
     run.stopReason = '用户取消导航';
+    navNotice.textContent = defaultNavNotice;
     cancelNavigationBtn.disabled = true;
     navProgress.textContent = '不再发送后续点，正在请求机器狗取消导航…';
-    run.cancelling = postControl('/api/nav/cancel', {}, 15000).then(data => {
-      if (data.stopped !== true) throw new Error(data.message || '真机未确认停止');
+    setPickerStatus(navProgress.textContent, 'busy');
+    run.cancelling = postControl('/api/nav/cancel', {}, 20000).then(data => {
+      if (data.stopped !== true) {
+        if (data.sent !== false || !(data.dispatchPrevented || data.continuationCancelled)) throw new Error(data.message || '真机未确认停止');
+        // The server blocked a pending step. This does not prove the robot has stopped.
+        navCheckRequired = true;
+        run.cancelUnconfirmed = true;
+        run.stopReason = data.message || (data.continuationCancelled ? '已取消后续路线' : '后台已阻止当前目标下发');
+        return;
+      }
       run.stopped = true;
-      navCheckRequired = Boolean(data.pending);
-      run.stopReason = '真机已确认导航结束，请现场核对机器狗是否停稳';
+      navCheckRequired = Boolean(data.pending || data.checkRequired);
+      run.stopReason = '已确认导航空闲、速度接近零，请现场复核';
       run.controller.abort();
     }).catch(error => {
       navCheckRequired = true;
-      run.stopReason = `取消请求未确认停止（${error.message}）`;
+      run.cancelUnconfirmed = true;
+      run.stopReason = `取消结果未确认（${error.message}）`;
       cancelNavigationBtn.disabled = false;
     }).finally(() => {
       run.cancelling = null;
-      navProgress.textContent = run.stopped ? run.stopReason : `${run.stopReason}。请立即核实机器狗状态，可再次取消。`;
+      navProgress.textContent = run.stopped ? run.stopReason : `${run.stopReason}。尚未确认机器狗停止，请立即核实现场状态。`;
+      setPickerStatus(navProgress.textContent, run.stopped ? 'busy' : 'error');
     });
   }
 
@@ -3609,50 +3874,89 @@ const MapPicker = (() => {
     const route = points.map(point => ({ ...point }));
     const count = route.length;
     const order = saved ? `执行路线「${saved.name}」` : '前往所选点';
-    const batteryNote = robotPose.electricity < 20
-      ? `当前电量 ${robotPose.electricity}%，测试门槛 ${minimumNavBattery()}%。${robotPose.electricity < 10 ? '电量低于 10%，请取消并立即充电。' : '请预留返回和充电电量。'}\n` : '';
-    const start = batteryNote + `起点 X ${fmtTargetNumber(robotPose.posX)}，Y ${fmtTargetNumber(robotPose.posY)}，Z ${fmtTargetNumber(robotPose.posZ)} 米`;
-    if (!window.confirm(`机器狗将真实移动，在「${pickerFloor.displayName}」${order}，共 ${count} 点。\n${start}\n首个目标 ${targetSummary(route[0])}\n自主导航时，所有人员请与机器狗保持至少 2 米距离。\n请核对起点、各点高度与周围环境，确认开始低速自主导航？`)) return;
+    const batteryNote = window.navPreflight.batteryNotice(robotPose);
+    const start = (batteryNote ? batteryNote + '\n' : '') + `起点 X ${fmtTargetNumber(robotPose.posX)}，Y ${fmtTargetNumber(robotPose.posY)}，Z ${fmtTargetNumber(robotPose.posZ)} 米`;
+    const clearance = minClearanceM == null ? '请现场核实路径和转弯处净空。' :
+      `地图按约 ${minClearanceM.toFixed(3)} 米的转向半径核对点位，请现场核实全程及转弯处净空。`;
+    const origin = robotPose, floorLoad = pickerLoadId, selection = selectedNavTarget;
+    const confirmationIssue = () => {
+      if (modal.hidden || floorLoad !== pickerLoadId || routeMode !== Boolean(saved) ||
+          (saved ? selectedRoute() !== saved || routeChanged() : selection !== selectedNavTarget) ||
+          activeAction || waypointRequest || !pickerMapImage || pickerPickingYaw) {
+        return '所选地图、目标或操作状态已变化，请取消后重新核对';
+      }
+      const issue = routeIssue(route);
+      if (issue) return issue;
+      if (Math.hypot(robotPose.posX-origin.posX, robotPose.posY-origin.posY) >= .05 ||
+          Math.abs(robotPose.posZ-origin.posZ) >= .05) return '上报起点已变化，请取消后重新核对';
+      return '';
+    };
+    const prompt = `机器狗将真实移动，在「${pickerFloor.displayName}」${order}，共 ${count} 点。\n${start}\n首个目标 ${targetSummary(route[0])}\n${clearance}\nX30 原厂停障不保证绕行。所有人员请与机器狗保持至少 2 米距离并现场监护。\n请核对起点、各点高度与周围环境，确认开始低速自主导航？`;
+    if (!await window.navPreflight.confirmStart(prompt, confirmationIssue)) return;
 
-    const issue = routeIssue(route);
+    const issue = confirmationIssue();
     if (issue) return setPickerStatus(`${issue}，未发出导航指令。`, 'error');
     const run = { navigating: true, stopReason: '', controller: new AbortController() };
     setActiveAction(run);
-    let arrived = 0;
+    let arrived = 0, currentStep = 0;
     let routeToken = null;
+    const usedTokens = new Set();
     try {
       for (const [index, point] of route.entries()) {
-        // 确认弹窗和上一段行走都可能耗时。每次下发前重新核对地图与定位。
+        currentStep = index;
+        while (index > 0 && !run.stopReason && run.poseDeadline != null && performance.now() < run.poseDeadline) {
+          navProgress.textContent = `已到达 ${arrived} / ${count} 点 · 等待定位更新`;
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
         const problem = run.stopReason || routeIssue([point]);
-        if (problem) throw new Error(problem);
+        if (problem) throw Object.assign(new Error(problem), { notSent: true });
         if (saved) {
           run.routeIndex = index;
           routeUI.steps.selectedIndex = index;
           renderPickerMap();
         }
-        navProgress.textContent = `正在前往第 ${index + 1} / ${count} 点 · 已到达 ${arrived} 点 · 等待真机确认`;
+        run.pendingPoint = { step: saved ? index + 1 : null, count };
+        navProgress.textContent = window.navPreflight.progress(run, null);
         setPickerStatus(navProgress.textContent, 'busy');
         const data = await postControl('/api/nav/point', {
           ...controlTarget(point), AngleYaw: point.angleYaw, verifyArrival: true,
           ...(saved ? { routeId: saved.id, routeIndex: index, waypointId: point.id, routeToken } : {}),
           PointInfo: 0, Gait: 0, Speed: 1, Manner: 0, ObsMode: 0, NavMode: 1, Terrain: 0, Posture: 0,
-        }, 100000, run.controller);
-        if (run.stopReason) throw new Error(run.stopReason);
+        }, window.navPreflight.pointTimeout(robotPose), run.controller);
+        run.pendingPoint = null;
         if (data.sent !== true || data.arrived !== true) {
-          throw new Error(data.message || '真机未确认到达目标点');
+          throw Object.assign(new Error(data.message || '真机未确认到达目标点'), {
+            notSent: data.sent === false, stopped: data.stopped === true,
+            stopUnconfirmed: data.stopped === false, checkRequired: true
+          });
         }
-        routeToken = data.nextRouteToken ?? null;
         arrived++;
+        if (run.stopReason) throw Object.assign(new Error(run.stopReason), { stopped: data.stopped === true });
+        if (index + 1 < count) {
+          const token = data.nextRouteToken;
+          if (typeof token !== 'string' || !token.trim() || usedTokens.has(token)) {
+            throw Object.assign(new Error('未收到下一步的有效确认凭据'), {
+              stopped: data.stopped === true, checkRequired: true
+            });
+          }
+          usedTokens.add(token);
+          routeToken = token;
+        }
       }
       setPickerStatus(`导航完成，真机已确认到达全部 ${count} 个点位。`, 'ok');
     } catch (error) {
       if (run.cancelling) await run.cancelling;
-      const warning = run.stopped || error.notSent ? '' : '尚未确认机器狗停止，请立即核实现场状态。';
-      const result = error.notSent && !run.stopReason ? '本次目标未发送' : '不再下发后续目标';
-      setPickerStatus(`${run.stopReason || error.message}。已确认到达 ${arrived}/${count} 点，${result}。${warning}`, run.stopped ? 'busy' : 'error');
+      run.recheckStart = error.recheckStart && arrived === 0 && !run.stopReason;
+      const {reason, stopped, warning, needsCheck} = window.navPreflight.interruption(run, error);
+      if (needsCheck) navCheckRequired = true;
+      const result = error.notSent ? '本次目标未发送' : '不再下发后续目标';
+      const label = pointLabel(route[currentStep].id);
+      const prefix = saved ? `第 ${currentStep + 1} 步 ${label} · ` : `${label} · `;
+      setPickerStatus(`${prefix}${reason}。已确认到达 ${arrived}/${count} 点，${result}。${warning}`, stopped ? 'busy' : 'error');
     } finally {
       setActiveAction(null);
-      if (run.stopped && navCheckRequired) await checkNavigation();
+      if (run.recheckStart) await checkNavigation(true);
+      else if (run.stopped && navCheckRequired) await checkNavigation();
       (routeMode ? routeUI.status : statusEl).scrollIntoView({ block: 'nearest' });
     }
   }
@@ -3793,111 +4097,155 @@ const MapPicker = (() => {
 // ==================== 迁移新增：远程遥控（来自系统B frontend，接口 /api/robot/teleop） ====================
 const teleopStatus = document.getElementById('teleopStatus');
 
+function robotMotionLabel(state) {
+  return ({0:'趴下', 1:'起立中', 2:'初始站立', 3:'力控站立', 4:'踏步',
+           5:'趴下中', 6:'软急停或摔倒', 16:'RL 模式'})[state] ?? (state >= 0 ? `状态 ${state}` : '未收到状态');
+}
+
 function setTeleopStatus(text, state = '') {
   if (!teleopStatus) return;
   teleopStatus.textContent = text;
   teleopStatus.style.color = state === 'error' ? '#ffb3b3' : state === 'ok' ? '#9df0bf' : '#b9e8ff';
 }
 
-async function sendTeleopCommand(command, value = -1, options = {}) {
-  if (window.inspectionAccess.read_only) throw new Error('当前查看模式未开放机器人控制');
-  const response = await fetch('/api/robot/teleop', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ Command: Number(command), Value: value, dryRun: false, skipPrime: Boolean(options.skipPrime) }),
-  });
-  const data = await response.json().catch(() => ({}));
-  const label = (data && data.command && data.command.label) || `命令${command}`;
-  if (!response.ok || !data.ok) {
-    const message = data.error || `${label}发送失败`;
-    setTeleopStatus(message, 'error');
+async function sendTeleopCommand(command, value = -1) {
+  if (window.inspectionAccess?.read_only) throw new Error('当前查看模式未开放机器人控制');
+  const stop = [6, 13, 14].includes(command);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), command in teleopDefaultValues ? 1200 : 6500);
+  try {
+    const response = await fetch('/api/robot/teleop', {
+      method: 'POST', keepalive: stop, signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ Command: command, Value: value, dryRun: false }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok || data.sent !== true || data.dryRun) {
+      const code = data.teleopResult?.errorCode;
+      throw new Error(data.error || (code != null ? '真机返回错误码 ' + code :
+        response.ok ? '没有收到有效的真机回执' : '后台请求失败 HTTP ' + response.status));
+    }
     return data;
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('等待回执超时，请立即核实真机状态');
+    throw err;
+  } finally {
+    clearTimeout(timeout);
   }
-  setTeleopStatus(`已发送：${label}`, 'ok');
-  return data;
 }
 
-const teleopDefaultValues = {
-  1: 0.5,
-  2: 0.5,
-  3: 0.35,
-  4: 0.35,
-  11: 0.1,
-  12: 0.1,
-};
-
-function teleopValueForCommand(command) {
-  return teleopDefaultValues[Number(command)] ?? -1;
-}
+const teleopDefaultValues = {1: 0.5, 2: 0.5, 3: 0.35, 4: 0.35, 11: 0.1, 12: 0.1};
 
 function setupTeleopControls() {
   if (!teleopStatus) return;
-  let holdTimer = null;
-  let holdingButton = null;
-  let teleopPrimed = false;
-  let holdToken = 0;
+  let hold = null;
+  let revision = 0;
+  let busy = false;
 
-  const stopHolding = async () => {
-    if (holdTimer) clearInterval(holdTimer);
-    holdTimer = null;
-    holdToken += 1;
-    if (holdingButton) holdingButton.classList.remove('holding');
-    const hadHoldingButton = Boolean(holdingButton);
-    holdingButton = null;
-    teleopPrimed = false;
-    if (hadHoldingButton) {
-      try { await sendTeleopCommand(6, -1); } catch (e) { setTeleopStatus(`速度清零失败：${e.message}`, 'error'); }
+  // Retire the repeat loop before any stop request, including a second pointer's stop.
+  function release() {
+    if (!hold) return;
+    const previous = hold;
+    hold = null;
+    clearTimeout(previous.timer);
+    previous.button.classList.remove('holding');
+    if (previous.button.hasPointerCapture?.(previous.pointerId)) {
+      previous.button.releasePointerCapture(previous.pointerId);
     }
-  };
+  }
 
-  const primeMotionControl = async () => {
-    if (teleopPrimed) return;
-    teleopPrimed = true;
-    setTeleopStatus('正在接管运动控制...', 'busy');
-  };
+  async function single(command, label, note = '') {
+    const stopping = [6, 13, 14].includes(command);
+    if (!stopping && (isBusy || busy || hold)) {
+      setTeleopStatus('请先松开方向键，等待当前操作结束', 'error');
+      return;
+    }
+    if (stopping) release();
+    const id = ++revision;
+    busy = true;
+    setTeleopStatus(note + '正在请求' + label + '…', note ? 'error' : 'busy');
+    try {
+      await sendTeleopCommand(command);
+      if (id !== revision) return;
+      const hint = command === 18 ? '，踏步不等于前进' : stopping ? '，请现场核实停稳' : '，请核对真机状态';
+      setTeleopStatus(note + label + '指令已应答' + hint, note ? 'error' : 'ok');
+    } catch (err) {
+      if (id === revision) setTeleopStatus(note + label + '未确认，' + err.message, 'error');
+    } finally {
+      if (id === revision) busy = false;
+    }
+  }
 
+  function stopHolding(note = '') {
+    if (hold) void single(6, '速度清零', note);
+  }
+
+  async function repeat(active) {
+    if (active !== hold) return;
+    if (isBusy || document.hidden) return stopHolding();
+    const started = performance.now();
+    try {
+      await sendTeleopCommand(active.command, teleopDefaultValues[active.command]);
+    } catch (err) {
+      if (active === hold) stopHolding(active.label + '未确认，' + err.message + '。');
+      return;
+    }
+    if (active !== hold) return;
+    setTeleopStatus(active.label + '指令已应答，保持按住，松手清零', 'ok');
+    // Target 4 Hz from send to send. Never queue multiple movement requests.
+    active.timer = setTimeout(() => repeat(active), Math.max(0, 250 - (performance.now() - started)));
+  }
+
+  function begin(button, command, pointerId, key) {
+    if (hold || busy || isBusy || document.hidden) {
+      if (!hold) setTeleopStatus('当前操作还未结束，请稍后再按', 'error');
+      return;
+    }
+    if (pointerId != null) {
+      try { button.setPointerCapture(pointerId); } catch { return; }
+    }
+    hold = {button, command, pointerId, key, label: button.textContent.trim()};
+    button.classList.add('holding');
+    setTeleopStatus('按住' + hold.label + '，等待真机应答…', 'busy');
+    void repeat(hold);
+  }
+
+  function pointerEnd(event) {
+    if (hold && hold.pointerId === event.pointerId) stopHolding();
+  }
   document.querySelectorAll('.teleop-btn[data-command]').forEach(button => {
     const command = Number(button.dataset.command);
-    const isHold = button.dataset.hold === 'true';
-    if (isHold) {
-      button.addEventListener('pointerdown', event => {
-        event.preventDefault();
-        if (isBusy) {
-          setTeleopStatus('任务执行中，请先停止当前任务再遥操', 'error');
-          return;
-        }
-        stopHolding().catch(() => {});
-        holdingButton = button;
-        button.classList.add('holding');
-        const value = teleopValueForCommand(command);
-        const token = holdToken;
-        const startHold = async () => {
-          await primeMotionControl();
-          if (token !== holdToken || holdingButton !== button) return;
-          await sendTeleopCommand(command, value);
-          if (token !== holdToken || holdingButton !== button) return;
-          holdTimer = setInterval(() => {
-            sendTeleopCommand(command, value, { quiet: true, skipPrime: true }).catch(err => setTeleopStatus(err.message || '遥操发送失败', 'error'));
-          }, 250);
-        };
-        startHold().catch(err => setTeleopStatus(err.message || '遥操发送失败', 'error'));
-      });
-      button.addEventListener('pointerup', stopHolding);
-      button.addEventListener('pointercancel', stopHolding);
-    } else {
-      button.addEventListener('click', () => {
-        sendTeleopCommand(command, -1).catch(err => setTeleopStatus(err.message || '遥操发送失败', 'error'));
-      });
+    if (button.dataset.hold !== 'true') {
+      button.addEventListener('click', () => single(command, button.textContent.trim()));
+      return;
     }
+    button.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      begin(button, command, event.pointerId, null);
+    });
+    button.addEventListener('lostpointercapture', pointerEnd);
+    button.addEventListener('contextmenu', event => event.preventDefault());
+    button.addEventListener('keydown', event => {
+      if (event.key !== ' ' && event.key !== 'Enter') return;
+      event.preventDefault();
+      if (!event.repeat) begin(button, command, null, event.key);
+    });
+    button.addEventListener('blur', () => {
+      if (hold?.button === button && hold.key) stopHolding();
+    });
   });
-
-  window.addEventListener('pointerup', stopHolding);
-  window.addEventListener('pointercancel', stopHolding);
-  window.addEventListener('blur', stopHolding);
+  window.addEventListener('pointerup', pointerEnd, true);
+  window.addEventListener('pointercancel', pointerEnd, true);
+  window.addEventListener('keyup', event => { if (hold?.key === event.key) stopHolding(); }, true);
+  window.addEventListener('blur', () => stopHolding());
+  window.addEventListener('pagehide', () => stopHolding());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopHolding(); });
   window.addEventListener('inspection:pagechange', event => {
     if (event.detail.from === 'robot') stopHolding();
   });
 }
+
 
 setupTeleopControls();
 window.addEventListener('inspection:pagechange', event => {

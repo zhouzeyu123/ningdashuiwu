@@ -1,0 +1,32 @@
+dialog.nav-confirm {
+  margin: auto;
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 22px;
+  border: 1px solid #257da0;
+  border-radius: 12px;
+  background: #071c35;
+  color: #e6f7ff;
+  box-shadow: 0 18px 64px #0008;
+  font: 15px/1.6 "Microsoft YaHei", sans-serif;
+}
+dialog.nav-confirm::backdrop { background: #010913b8; }
+dialog.nav-confirm h2 { margin: 0; font-size: 20px; }
+dialog.nav-confirm p { margin: 12px 0; white-space: pre-line; overflow-wrap: anywhere; }
+dialog.nav-confirm [role=status] { color: #ffcf79; font-size: 13px; }
+dialog.nav-confirm footer { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+dialog.nav-confirm button {
+  cursor: pointer;
+  flex: 1 1 auto;
+  padding: 10px 14px;
+  border: 1px solid #297ba1;
+  border-radius: 7px;
+  background: #0c2b50;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+dialog.nav-confirm button:last-child { color: #062434; background: #61dcbb; }
+dialog.nav-confirm button:disabled { cursor: default; opacity: .42; }
+dialog.nav-confirm button:focus-visible { outline: 2px solid #85dbff; outline-offset: 3px; }

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<link rel="stylesheet" href="/static/nav_confirm.css?v=20261215-3">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>水务智能巡检机器人系统</title>
@@ -889,7 +890,15 @@
     min-height: 0; overflow-y: auto;
   }
   .picker-result-title { color: #e6f7ff; font-size: 14px; font-weight: 800; }
-  #pickerRobotMap { float: right; font-size: 12px; font-weight: 500; line-height: 20px; }
+  .picker-pose-readout {
+    flex: 1 1 315px; min-width: 0; padding-left: 10px; border-left: 1px solid #275580;
+    font-size: 12px; line-height: 17px; font-variant-numeric: tabular-nums; color: #b9cde1;
+  }
+  #pickerPoseNote { display: block; color: #a7cbe5; }
+  #pickerPoseNote.warn { color: #ffd166; font-weight: 700; }
+  @media (max-width: 760px) {
+    .picker-pose-readout { order: 1; flex-basis: 100%; border: 0; padding: 0; }
+  }
   .picker-waypoints { display: grid; gap: 6px; }
   .picker-waypoints label { color: #b9e8ff; font-size: 12px; }
   #pickerStatus { color: #b9e8ff; font-size: 12px; min-height: 1.5em; overflow-wrap: anywhere; }
@@ -932,7 +941,22 @@
     color: #04213a; background: linear-gradient(180deg, #9ee7ff, #45c9f4);
     box-shadow: 0 6px 16px rgba(33, 201, 255, .20);
   }
-  #pickerNavHint, #cancelPickerBtn { grid-column: 1 / -1; }
+  .picker-nav-explanation, #cancelPickerBtn { grid-column: 1 / -1; }
+  .picker-clearance { font-size: 12px; line-height: 1.5; color: #b9e8ff; }
+  .picker-clearance.caution { color: #ffda8b; }
+  .picker-clearance.blocked { font-weight: 700; color: #ffadba; }
+  #pickerSavedPoints .near-obstacle, #routeSteps .near-obstacle, #routePointSelect .near-obstacle {
+    color: #ffc8d0; background-color: #581d32; font-weight: 600;
+  }
+  #pickerSavedPoints .near-obstacle:checked, #routeSteps .near-obstacle:checked {
+    color: #480619; background: linear-gradient(#ffb9c4,#ffb9c4);
+  }
+  #clearanceLegend {
+    pointer-events: none; position: absolute; top: 8px; left: 8px; max-width: calc(100% - 16px);
+    border: 1px solid #ff7d93; border-radius: 5px; padding: 5px 8px; background: rgba(106,9,37,.95);
+    font-size: 12px; line-height: 1.5; color: #fff3f5;
+  }
+  .picker-navigation-live small { color: #ffd9b6; font-size: 12px; }
   #pickerNavHint { font-size: 12px; line-height: 1.45; }
   .picker-navigation-live:not([hidden]) {
     display: flex; flex: 1 0 100%; align-items: center; justify-content: space-between; gap: 8px;
@@ -1006,8 +1030,11 @@
     background: rgba(5, 24, 52, .42);
   }
   .teleop-topline {
-    display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; align-items: center;
   }
+  .teleop-live { font-size: 14px; color: #b9e8ff; line-height: 1.5; }
+  .teleop-btn[data-hold] { touch-action: none; -webkit-touch-callout: none; }
+  .teleop-btn[data-hold].holding { background: #116692; border-color: #40e0ff; }
   .teleop-status {
     min-height: 32px; display: flex; align-items: center; padding: 7px 10px;
     border: 1px solid rgba(0, 190, 255, .28); border-radius: 7px;
@@ -1381,11 +1408,12 @@
       </div>
       <div class="teleop-body">
         <div class="teleop-topline">
-          <div class="teleop-status" id="teleopStatus">当前为真实遥控模式，点击按钮将直接控制机器狗</div>
+          <div class="teleop-live" id="teleopLive">等待真机状态上报</div>
+          <div class="teleop-status" id="teleopStatus" role="status">真机遥控 · 方向键需持续按住，松手发送速度清零</div>
         </div>
         <div class="teleop-actions">
           <button class="teleop-btn primary" type="button" data-command="16">站立</button>
-          <button class="teleop-btn primary" type="button" data-command="18">开始运动</button>
+          <button class="teleop-btn primary" type="button" data-command="18">开始运动（踏步）</button>
           <button class="teleop-btn warn" type="button" data-command="15">趴下</button>
           <button class="teleop-btn danger" type="button" data-command="13">软急停</button>
         </div>
@@ -1583,6 +1611,10 @@
   <div class="map-picker-dialog">
     <div class="map-picker-header">
       <div class="map-picker-title" id="pickerModalTitle">地图打点</div>
+      <div class="picker-pose-readout">
+        <span id="pickerRobotMap">机器狗 · 等待定位</span>
+        <span id="pickerPoseNote">绿箭头表示真机上报位置</span>
+      </div>
       <div class="map-picker-header-controls">
         <label>切换地图
           <select id="pickerFloorSelect" aria-label="切换地图"></select>
@@ -1592,6 +1624,7 @@
       </div>
       <div class="picker-navigation-live" hidden>
         <span id="pickerNavProgress" role="status"></span>
+        <small id="pickerNavNotice">请现场监护。路径报警或停避障反馈中断时，导航可能取消。</small>
         <button type="button" class="teleop-btn danger" id="cancelNavigationBtn" disabled>取消导航</button>
       </div>
     </div>
@@ -1602,10 +1635,11 @@
         <button class="picker-tool-btn" id="pickerPoseBtn" type="button" disabled title="使用本楼层机器狗的实时定位">取当前位置</button>
         <button class="picker-tool-btn" id="fitPickerBtn" type="button">适应</button>
         <button class="picker-tool-btn" id="clearPickerBtn" type="button">清除</button>
-        <button class="picker-tool-btn" id="checkNavBtn" type="button" title="只读取导航任务和速度，不发送移动指令">检查状态</button>
+        <button class="picker-tool-btn" id="checkNavBtn" type="button" title="只读检查导航任务、速度和停避障状态，不发送运动指令">检查状态</button>
       </div>
       <div class="map-picker-canvas-wrap" id="pickerCanvasWrap" aria-label="大地图取点区域">
         <canvas id="pickerCanvas"></canvas>
+        <div id="clearanceLegend" hidden></div>
         <div id="routeLegend" hidden><b>数字为顺序 · P 为点位</b>连线仅示意先后顺序，实际路径由机器狗自主规划</div>
       </div>
       <div class="picker-side">
@@ -1614,7 +1648,7 @@
           <button type="button" class="picker-action-btn" id="pickerRoutesTab" aria-pressed="false" aria-controls="pickerRoutesPanel">路线</button>
         </div>
       <section class="map-picker-results" id="pickerPointsPanel">
-        <div class="picker-result-title">取点结果 <span id="pickerRobotMap">机器狗 · 等待定位</span></div>
+        <div class="picker-result-title" id="pickerSelectionTitle">取点结果</div>
         <div class="picker-waypoints">
           <div class="picker-result-row picker-z-row"><label for="pickerResultPosZ">高度 PosZ（米）</label><input id="pickerResultPosZ" type="number" step="any" aria-describedby="pickerStatus" disabled></div>
           <div id="pickerStatus" role="status">就绪</div>
@@ -1638,10 +1672,13 @@
           <div class="picker-result-row"><label>可发送状态</label><strong id="pickerResultReady">未选择目标点</strong></div>
         </div>
         <div class="picker-result-actions">
-          <div id="pickerNavHint"></div>
+          <div class="picker-nav-explanation">
+            <div class="picker-clearance" id="pickerPointClearance" hidden></div>
+            <div id="pickerNavHint"></div>
+          </div>
           <button class="picker-action-btn" id="clearNavTargetBtn" type="button" disabled>清除目标</button>
           <button class="picker-action-btn primary" id="confirmPickerTargetBtn" type="button" disabled>设为目标</button>
-          <button class="picker-action-btn init" id="initPoseBtn" type="button" disabled>开机定位</button>
+          <button class="picker-action-btn init" id="initPoseBtn" type="button" disabled>开机定位（重设）</button>
           <button class="picker-action-btn primary nav-start" id="sendNavTargetBtn" type="button" disabled>单点导航</button>
           <button class="picker-action-btn" id="cancelPickerBtn" type="button">关闭地图</button>
         </div>
@@ -1675,6 +1712,7 @@
         </div>
         <div>
           <div id="pickerRouteStatus" role="status"></div>
+          <div class="picker-clearance" id="pickerRouteClearance" hidden></div>
           <div id="pickerRouteHint"></div>
         </div>
         <button class="picker-action-btn primary" id="navigateSavedBtn" type="button" disabled>执行路线</button>
@@ -1687,7 +1725,8 @@
 
 <script src="/static/workspace.js?v=20261120-3"></script>
 <script src="/static/security.js?v=20261214"></script>
-<script src="/static/app.js?v=20261214-9"></script>
+<script src="/static/nav_preflight.js?v=20261216-2"></script>
+<script src="/static/app.js?v=20261216-2"></script>
 <script src="/static/megaphone.js?v=20261119-3"></script>
 <script src="/static/megaphone-extra.js?v=20261119-3"></script>
 <script src="/static/megaphone-advanced.js?v=20261119-3"></script>

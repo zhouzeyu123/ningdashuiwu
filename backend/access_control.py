@@ -525,7 +525,9 @@ class PublicBoundary:
             "/api/gas-monitor/status", "/api/gas-monitor/history", "/api/gas-monitor/alarms",
             "/api/gas-monitor/export.csv", "/static/gas-monitor.js", "/static/gas-monitor.css",
         }
-        allowed_get = allowed_get or path in acoustic_read_paths or path in gas_read_paths
+        allowed_get = allowed_get or path in acoustic_read_paths or path in gas_read_paths or path in {
+            "/static/nav_preflight.js", "/static/nav_confirm.css",
+        }
         allowed_write = allowed_write or (method == "POST" and path in acoustic_queries)
         local_body_limits = {"/api/recognize": 2 * 1024 * 1024,
                              "/api/water/detect": 8 * 1024 * 1024}
@@ -579,7 +581,13 @@ class PublicBoundary:
                             raise ValueError()
                     except (ValueError, UnicodeError):
                         return await reject(400, "请求需要是 JSON 对象")
+                original_receive, delivered = receive, False
                 async def buffered_receive():
+                    nonlocal delivered
+                    if delivered:
+                        # Subsequent is_disconnected() calls must see the real ASGI channel.
+                        return await original_receive()
+                    delivered = True
                     return {"type": "http.request", "body": bytes(body), "more_body": False}
                 receive = buffered_receive
                 control_path = path in {"/api/robot/teleop", "/api/robot/initialpose", "/api/nav/point", "/api/nav/cancel", "/api/camera/ptz"}

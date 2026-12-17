@@ -36,6 +36,8 @@ import xfyun_iat
 import robot_link
 import map_waypoints
 import route_control
+import map_clearance
+import x30_navigation_guard
 # 迁移新增：开机定位 / 远程遥控 所需的 X30 TCP-XML 客户端（来自系统B，纯新增模块）
 import x30_nav_client
 from access_control import AccessControl, PublicBoundary, Settings
@@ -66,6 +68,8 @@ _public_report_lock = asyncio.Lock()
 # 实时定位地图资源与机器狗状态查询配置
 MAP_DIR = OUTPUTS_DIR / "map"
 ROBOT_HOST = os.environ.get("ROBOT_HOST", "192.168.1.106")
+ROBOT_PERCEPTION_HOST = os.environ.get(
+    "ROBOT_PERCEPTION_HOST", "192.168.1.105" if ROBOT_HOST == x30_nav_client.DEFAULT_HOST else "")
 ROBOT_PORT = int(os.environ.get("ROBOT_PORT", "30000"))
 ROBOT_QUERY_INTERVAL = float(os.environ.get("ROBOT_QUERY_INTERVAL", "1.0"))
 ROBOT_QUERY_TIMEOUT = float(os.environ.get("ROBOT_QUERY_TIMEOUT", "3.0"))
@@ -74,8 +78,15 @@ ROBOT_QUERY_TIMEOUT = float(os.environ.get("ROBOT_QUERY_TIMEOUT", "3.0"))
 ROBOT_INIT_TIMEOUT = float(os.environ.get("ROBOT_INIT_TIMEOUT", "10.0"))
 ROBOT_TELEOP_TIMEOUT = float(os.environ.get("ROBOT_TELEOP_TIMEOUT", "5.0"))
 ROBOT_NAV_TIMEOUT = float(os.environ.get("ROBOT_NAV_TIMEOUT", "60.0"))
-# Only an explicit Windows test launch changes the navigation threshold.
-NAV_MIN_BATTERY = 8 if os.name == "nt" and os.getenv("MYAPP_NAV_BATTERY_TEST") == "1" else 20
+# Windows map navigation uses 10% for single goals and every route step.
+# Jetson and manual controls retain their separate 20% limits.
+NAV_MIN_BATTERY = 10 if os.name == "nt" else 20
+NAV_PREFLIGHT_VERSION = "20261216-2"
+NAV_SAMPLE_INTERVAL = .30
+NAV_ARRIVAL_TIMEOUT = 4.
+NAV_SETTLE_TIMEOUT = 3.
+NAV_STOP_SPEED = .05
+NAV_ARRIVAL_RADIUS = .35
 # 与系统B完全一致的遥控命令表（Type=2）
 TELEOP_COMMANDS = {
     1: {"label": "forward", "default": -1, "min": 0.0, "max": 1.50, "continuous": True},
@@ -187,6 +198,8 @@ _robot_action = None
 _robot_stop_epoch = 0
 _nav_cancelling = False
 _nav_sending = False
+_nav_monitor = None
+_nav_handoff = None
 _sequence = route_control.Sequence()
 
 
@@ -2813,7 +2826,7 @@ def _load_floors_config():
         return {"floors": []}
 
 
-app.include_router(map_waypoints.create_router(_load_floors_config, LOG_DIR / "map_waypoints.sqlite3"))
+app.include_router(map_waypoints.create_router(_load_floors_config, LOG_DIR / "map_waypoints.sqlite3", MAP_DIR))
 
 
 @app.get("/api/map/floors")
@@ -2872,7 +2885,11 @@ async def ws_robot(ws: WebSocket):
                 None,
                 lambda: robot_link.query_pose(ROBOT_HOST, ROBOT_PORT, ROBOT_QUERY_TIMEOUT),
             )
-            await ws.send_json({**pose.to_json(), "navigationMinBattery": NAV_MIN_BATTERY})
+            current = _nav_monitor
+            await ws.send_json({**pose.to_json(), "navigationMinBattery": NAV_MIN_BATTERY,
+                                "preflightVersion": NAV_PREFLIGHT_VERSION,
+                                "navHandoff": _nav_handoff, "navTimeout": ROBOT_NAV_TIMEOUT,
+                                "navWarning": current.report()["reason"] if current else ""})
             await asyncio.sleep(ROBOT_QUERY_INTERVAL)
     except WebSocketDisconnect:
         pass
@@ -2971,9 +2988,9 @@ def _check_teleop_safety(summary: dict, command: int, *, min_battery: int = 20) 
     if summary["electricity"] < min_battery:
         return f"当前电量 {summary['electricity']}%，低于 {min_battery}%，请充电后再操作"
     if summary.get("chargeState") not in (None, 0):
-        return "Robot is charging or charge state is abnormal; teleop is blocked."
+        return "机器狗正在充电或充电状态异常，请结束充电并核对现场后再检查"
     if summary.get("onDockState") not in (None, 0):
-        return "Robot appears to be on the dock; teleop is blocked."
+        return "机器狗上报在充电座上，请先核对真机状态"
     return None
 
 
@@ -2994,6 +3011,8 @@ def _check_nav_safety(status: dict, summary: dict) -> str | None:
         return incomplete
     if summary.get("location") != 0:
         return "Robot localization is not normal; navigation is blocked."
+    if summary.get("controlMode") != 1:
+        return "X30 未确认处于非手动控制模式，请现场核实控制状态"
     xyz = [summary.get(k) for k in ("posX", "posY", "posZ")]
     if (None in xyz or not any(xyz) or summary.get("yaw") is None
             or x30_nav_client._to_float(status.get("Speed")) is None):
@@ -3039,8 +3058,8 @@ def _validate_control_floor(payload):
     return floor
 
 
-async def _nav_idle(*, explain=False):
-    info = await asyncio.to_thread(x30_nav_client.query_nav_task, ROBOT_HOST, ROBOT_PORT, 4)
+async def _nav_idle(*, explain=False, timeout=4.):
+    info = await asyncio.to_thread(x30_nav_client.query_nav_task, ROBOT_HOST, ROBOT_PORT, timeout)
     if explain and not info["idle"]:
         print(f"[NAV_CHECK] Type=1007 {info['items']}", flush=True)
         if info["state"] == 1:
@@ -3055,15 +3074,16 @@ async def _nav_stationary(attempts):
     reason = "尚未连续两次确认空闲且停稳"
     for index in range(attempts):
         if index:
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(NAV_SAMPLE_INTERVAL)
         try:
-            await _nav_idle(explain=True)
-        except ValueError as exc:
-            count, reason = 0, str(exc)
+            await _nav_idle(explain=True, timeout=1.2)
+            status = await _query_status_for_api(timeout=1.2)
+        except Exception as exc:
+            count, reason = 0, str(exc) or type(exc).__name__
+            print(f"[NAV_STILL] sample={index+1} {type(exc).__name__} {reason}", flush=True)
             continue
-        status = await _query_status_for_api(timeout=2)
         speed = x30_nav_client._to_float(status["items"].get("Speed"))
-        if speed is None or abs(speed) >= 0.05:
+        if speed is None or abs(speed) >= NAV_STOP_SPEED:
             count = 0
             reason = "无法读取机器狗速度" if speed is None else "机器狗尚未停稳"
             continue
@@ -3074,16 +3094,95 @@ async def _nav_stationary(attempts):
     return False, reason
 
 
+def _inspection_points(floor_id, map_id, route_id, x, y, status):
+    floor = _validate_control_floor({"floorId": floor_id, "MapID": map_id})
+    map_waypoints.validate_live_grid(floor, status["items"])
+    pose = status["summary"]
+    if pose.get("location") != 0 or not any(pose.get(k) for k in ("posX", "posY", "posZ")):
+        raise ValueError("请先核实机器狗定位，再检查目标")
+    if route_id is not None:
+        if x is not None or y is not None or not 0 < route_id < 2**63:
+            raise ValueError("路线参数无效")
+        return map_waypoints.route_points(LOG_DIR / "map_waypoints.sqlite3", floor, route_id)
+    if x is None or y is None or not math.isfinite(x) or not math.isfinite(y):
+        raise ValueError("请先选择目标点")
+    x0, y0 = floor["origin"][:2]
+    if not (x0 <= x < x0 + floor["resolution"] * floor["width"]
+            and y0 <= y < y0 + floor["resolution"] * floor["height"]):
+        raise ValueError("目标超出地图范围")
+    return [dict(posX=x, posY=y)]
+
+
+def _inspection_state_issue(status, meta):
+    summary = status["summary"]
+    meta.update({k: summary.get(k) for k in ("chargeState", "onDockState", "electricity", "motionState")})
+    if _robot_action or _nav_cancelling or _motion.owner or job_is_busy():
+        return {**meta, "stopped": False, "message": "本机仍在处理控制任务，请稍后再检查状态"}
+    speed = x30_nav_client._to_float(status["items"].get("Speed"))
+    if speed is None or abs(speed) >= .05:
+        return {**meta, "stopped": False, "message": "未能确认真机停稳，请重新检查"}
+    power_issue = _check_teleop_safety(summary, 1, min_battery=NAV_MIN_BATTERY)
+    if power_issue:
+        return {**meta, "stopped": True, "message": power_issue, "reason": power_issue,
+                "powerIssue": True, "perceptionReady": False, "obstacle": None}
+    problem = _check_nav_safety(status["items"], summary)
+    if problem:
+        return {**meta, "stopped": True, "message": problem, "reason": problem,
+                "perceptionReady": False, "obstacle": None}
+
+
 @app.get("/api/nav/status")
-async def nav_status():
+async def nav_status(floorId: str | None = None, mapId: int | None = None,
+                     routeId: int | None = None, posX: float | None = None, posY: float | None = None):
     """Operator's read-only check. This never cancels, acknowledges or resumes a task."""
+    meta = {"navigationMinBattery": NAV_MIN_BATTERY, "preflightVersion": NAV_PREFLIGHT_VERSION,
+            "continuousCheck": True, "safetySource": "x30", "perceptionReady": False,
+            "obstacle": None, "pathObstacle": None}
     try:
         stopped, message = await _nav_stationary(2)
+        if not stopped:
+            return {**meta, "stopped": False, "message": message}
+        status = await _query_status_for_api(timeout=2)
     except Exception as exc:
-        return {"stopped": False, "message": f"无法确认导航状态，请核对现场和连接。{exc}"}
-    if stopped and (_robot_action or _nav_cancelling or _motion.owner or job_is_busy()):
-        return {"stopped": False, "message": "本机仍在处理控制任务，请稍后再检查状态"}
-    return {"stopped": stopped, "message": message, "navigationMinBattery": NAV_MIN_BATTERY}
+        return {**meta, "stopped": False, "message": f"无法确认导航状态，请核对现场和连接。{exc}"}
+    issue = _inspection_state_issue(status, meta)
+    if issue:
+        return issue
+    try:
+        if not ROBOT_PERCEPTION_HOST:
+            raise ValueError("未配置与当前 X30 配对的感知主机")
+        points = None
+        if any(value is not None for value in (floorId, mapId, routeId, posX, posY)):
+            points = _inspection_points(floorId, mapId, routeId, posX, posY, status)
+    except Exception as exc:
+        reason = str(exc) if isinstance(exc, ValueError) else "未能读取路线或实时位置，请重新检查"
+        return {**meta, "stopped": True, "message": reason, "reason": reason}
+    with x30_navigation_guard.Monitor(ROBOT_HOST, ROBOT_PORT, ROBOT_PERCEPTION_HOST) as monitor:
+        await monitor.prepare()
+        # The operator may have connected a charger or taken control while sampling.
+        # Keep the streams open until the final status and speed have been read.
+        try:
+            await _nav_idle(explain=True)
+            latest = await _query_status_for_api(timeout=2)
+        except Exception:
+            return {**meta, "stopped": False, "message": "采样结束时未能确认导航空闲和真机状态，请重新检查"}
+        issue = _inspection_state_issue(latest, meta)
+        if issue:
+            return issue
+        if points is not None:
+            try:
+                if _inspection_points(floorId, mapId, routeId, posX, posY, latest) != points:
+                    raise ValueError("采样期间点位有更改")
+            except Exception:
+                reason = "地图或点位已变化或无法核实，请重新检查"
+                return {**meta, "stopped": True, "message": reason, "reason": reason}
+        info = monitor.report()
+    if info["reason"]:
+        message += "。" + info["reason"]
+    else:
+        mode = "停障" if info["brakeMode"] == 1 else "避障"
+        message += f"。X30 原厂{mode}模式，速度来源为导航模块。当前无路径报警，请现场核对全程"
+    return {**meta, "stopped": stopped, "message": message, **info}
 
 
 def _validate_map_position(floor, status, target, *, navigation):
@@ -3198,17 +3297,30 @@ async def api_robot_teleop(request: Request):
     try:
         if ACCESS.settings.protected and job_is_busy() and command not in {6,13,14}:
             return JSONResponse({"ok":False,"sent":False,"error":"任务执行中，请先停止当前任务"},409)
+        before_state = None
         if not config.get("always_allow"):
             status_before = await _query_status_for_api()
             safety_error = _check_teleop_safety(status_before["summary"], command)
             if safety_error:
                 return JSONResponse({"ok": False, "dryRun": False, "sent": False, "error": safety_error, "command": command_info, "statusBefore": status_before["items"], "statusSummary": status_before["summary"]}, status_code=200)
-        print(f"[TELEOP_SEND] Command={command} Value={normalized_value}", flush=True)
+            before_state = status_before["summary"].get("motionState")
+            if config["continuous"] and before_state not in (4, 16):
+                return {"ok": False, "sent": False, "command": command_info,
+                        "error": "真机未上报踏步或 RL 状态，无法执行方向指令，请核对真机状态"}
+
+        def check_before_send():
+            # A release can arrive while we await status or open the TCP connection.
+            if robot_action_superseded(request):
+                raise ControlError(409, "操作已被后续停止指令取消")
+            print(f"[TELEOP_SEND] {datetime.now().isoformat()} Command={command} "
+                  f"Value={normalized_value} MotionState={before_state}", flush=True)
+
         async def send_command():
             if robot_action_superseded(request):
                 raise ControlError(409, "操作已被后续停止指令取消")
             return await asyncio.to_thread(x30_nav_client.send_motion_control, command, normalized_value,
-                                            ROBOT_HOST, ROBOT_PORT, ROBOT_TELEOP_TIMEOUT)
+                                            ROBOT_HOST, ROBOT_PORT, ROBOT_TELEOP_TIMEOUT,
+                                            before_send=check_before_send)
         if ACCESS.settings.protected:
             client = request.headers.get("x-control-client", "local-client")
             sequence = request.headers.get("x-control-sequence")
@@ -3224,6 +3336,8 @@ async def api_robot_teleop(request: Request):
                 command in {1,2,3,4,11,12}, command in {6,13,14}, send_command, sequence=sequence)
         else:
             result = await send_command()
+        print(f"[TELEOP_RETURN] {datetime.now().isoformat()} Command={command} "
+              f"ErrorCode={result.get('errorCode')} ok={result.get('ok')}", flush=True)
         return {"ok": bool(result.get("ok")), "dryRun": False, "sent": True, "command": command_info, "teleopResult": result}
     except ControlError as exc:
         return JSONResponse({"ok":False,"sent":False,"error":str(exc)},exc.status)
@@ -3234,60 +3348,285 @@ async def api_robot_teleop(request: Request):
 @app.post("/api/nav/cancel")
 async def cancel_nav_point(request: Request):
     """Cancel only the current map-picker action. A 1004 reply alone cannot establish rest."""
-    global _robot_stop_epoch, _nav_cancelling
+    global _robot_stop_epoch
     try:
         payload = await request.json()
         if not isinstance(payload, dict) or payload.get("confirmed") is not True or payload.get("dryRun") is not False:
             raise ValueError()
     except ValueError:
         return JSONResponse({"ok": False, "sent": False, "error": "需要明确确认取消导航"}, 400)
+    if not _robot_action and not _nav_cancelling and _sequence.has_continuation():
+        _robot_stop_epoch += 1
+        _sequence.clear()
+        return {"ok": True, "sent": False, "stopped": False, "pending": False,
+                "continuationCancelled": True, "checkRequired": True,
+                "message": "已取消后续路线，未发送下一点"}
     if _robot_action != "nav_point" or _nav_cancelling:
         return JSONResponse({"ok": False, "sent": False, "error": "当前没有可取消的地图导航，请核对现场状态"}, 409)
+    return await _cancel_active_nav()
+
+
+async def _cancel_active_nav():
+    global _robot_stop_epoch, _nav_cancelling
+    # An automatic interruption and the operator's button can race between
+    # scheduling shield() and starting this coroutine. Only the first owns 1004.
+    if _nav_cancelling:
+        return {"ok": False, "pending": True, "sent": None, "stopped": False,
+                "checkRequired": True, "error": "正在复核取消结果，请核实现场"}
     _robot_stop_epoch += 1
     _sequence.clear()
     if not _nav_sending:
-        return {"ok": True, "sent": False, "stopped": False, "message": "已阻止后续下发，未取消其他导航任务"}
+        after_result = _nav_handoff and _nav_handoff["phase"] == "arrival"
+        return {"ok": True, "sent": False, "stopped": False, "pending": False,
+                "continuationCancelled": bool(after_result), "dispatchPrevented": not after_result,
+                "checkRequired": True, "message": "已阻止后续下发，未取消其他导航任务"}
     _nav_cancelling = True
+    acknowledged = False
     try:
         try:
-            await asyncio.to_thread(x30_nav_client.cancel_navigation, ROBOT_HOST, ROBOT_PORT, 4)
+            await asyncio.wait_for(asyncio.to_thread(x30_nav_client.cancel_navigation, ROBOT_HOST, ROBOT_PORT, 4), 4.2)
             acknowledged = True
         except Exception as exc:
             # A lost reply is not proof of failure. Check status without repeating the command.
-            print(f"[NAV_CANCEL] 未收到有效的取消回复 {exc}", flush=True)
-            acknowledged = False
-        stopped, message = await asyncio.wait_for(_nav_stationary(6), timeout=8)
-        return {"ok": True, "sent": True if acknowledged else None, "stopped": stopped,
-                "message": message, "pending": _nav_sending}
-    except Exception as exc:
-        return JSONResponse({"ok": False, "stopped": False, "error": f"未能确认导航已停止，请核对现场。{exc}"}, 502)
+            print(f"[NAV_CANCEL] 未收到有效的取消回复 {type(exc).__name__} {exc}", flush=True)
+        try:
+            stopped, message = await asyncio.wait_for(_nav_stationary(6), timeout=8)
+        except asyncio.TimeoutError:
+            stopped, message = False, "取消后复查导航空闲和速度超时"
+        if not acknowledged:
+            message = "取消回包未确认。" + message
+        return {"ok": stopped, "sent": True if acknowledged else None, "stopped": stopped,
+                "message": message, "pending": _nav_sending, "checkRequired": not stopped or not acknowledged,
+                **({} if stopped else {"error": message + "，尚未确认停稳，请立即核实现场"})}
     finally:
         _nav_cancelling = False
 
 
-async def _verify_arrival(floor, target, request):
-    # Type 1003 reports completion. Cross-check the actual pose before continuing a route.
-    for _ in range(3):
+async def _require_navigation_owner(request):
+    if await request.is_disconnected():
+        raise ValueError("操作页面已断开，未继续路线")
+    if robot_action_superseded(request):
+        raise ValueError("操作已取消，未继续路线")
+
+
+async def _wait_for_native_clear(request, monitor, task, deadline, initial):
+    """Observe an already dispatched 1003. Never send a resume, retry or new goal."""
+    global _nav_handoff
+    _nav_handoff = {"phase": "obstacle", "step": request.scope.get("nav_step")}
+    started = time.monotonic()
+    alarm = initial["pathAlarmSeq"]
+    print(f"[NAV_OBSTACLE] {datetime.now().isoformat()} step={_nav_handoff['step']} {initial}", flush=True)
+    try:
+        while not task.done():
+            await _require_navigation_owner(request)
+            info = monitor.report()
+            if not info["perceptionReady"] or info["pathBlockedNow"] is None:
+                raise ValueError(info["reason"] or "停障期间原厂反馈无效")
+            if info["pathAlarmSeq"] != alarm:
+                alarm = info["pathAlarmSeq"]
+            if (info["pathObstacle"] is False and info["pathBlockedNow"] is False
+                    and info["pathClearCount"] >= x30_navigation_guard.PATH_CLEAR_REQUIRED):
+                print(f"[NAV_CLEAR] {datetime.now().isoformat()} alarm={alarm} "
+                      f"elapsed={time.monotonic()-started:.2f}s 继续等待原任务回包", flush=True)
+                return
+            # A healthy path alarm is not a failed command. Keep the same goal
+            # only with independent, fresh evidence of a stationary robot.
+            budget = min(.25, deadline - time.monotonic())
+            if budget <= 0:
+                raise ValueError("等待原厂解除停障时导航任务超时")
+            try:
+                status = await asyncio.wait_for(_query_status_for_api(timeout=budget), budget)
+            except Exception as exc:
+                if task.done():
+                    return  # Check the final 1003 result before considering a 1004.
+                raise ValueError(f"停障期间未能核实真机速度（{type(exc).__name__}）") from exc
+            if task.done():
+                return
+            issue = _check_nav_safety(status["items"], status["summary"])
+            if issue:
+                raise ValueError(f"停障期间真机状态异常，{issue}")
+            floor = request.scope.get("nav_floor")
+            if floor:
+                map_waypoints.validate_live_grid(floor, status["items"])
+            speed = abs(float(status["items"]["Speed"]))
+            if speed >= NAV_STOP_SPEED:
+                raise ValueError(f"X30 报障后未确认停稳，速度 {speed:.3f} 米/秒")
+            await asyncio.wait({task}, timeout=.10)
+    finally:
+        _nav_handoff = None
+
+
+async def _watch_goal(target, request, monitor):
+    """Only one writer per goal. The HTTP request owns it until the terminal reply."""
+    global _nav_sending
+    loop = asyncio.get_running_loop()
+    started = time.monotonic()
+    deadline = started + ROBOT_NAV_TIMEOUT
+    send_by = min(deadline, started + x30_nav_client.GOAL_CONNECT_TIMEOUT)
+
+    async def authorize():
+        # ASGI receive and the stop epoch are owned by the event loop. Recheck
+        # both after TCP connect, not just when we submit the background job.
+        global _nav_sending
+        await _require_navigation_owner(request)
+        if monitor.stop.is_set() or time.monotonic() >= send_by:
+            raise ValueError("导航已取消或连接超时，未发送目标")
+        monitor.arm()
+        request.scope["nav_dispatch_started"] = True
+        _nav_sending = True
+
+    def check_before_send():
+        if monitor.stop.is_set() or time.monotonic() >= send_by:
+            raise ValueError("发送窗口已过期，未发送目标")
+        approval = asyncio.run_coroutine_threadsafe(authorize(), loop)
+        try:
+            approval.result(timeout=max(0., send_by - time.monotonic()))
+        except TimeoutError as exc:
+            approval.cancel()
+            raise ValueError("连接后复核超时，未发送目标") from exc
+        if monitor.stop.is_set() or robot_action_superseded(request):
+            raise ValueError("操作已取消，未继续路线")
+
+    await _require_navigation_owner(request)
+    task = asyncio.create_task(asyncio.to_thread(
+        x30_nav_client.send_nav_goal, target, ROBOT_HOST, ROBOT_PORT, ROBOT_NAV_TIMEOUT,
+        before_send=check_before_send))
+    try:
+        while not task.done():
+            await asyncio.wait({task}, timeout=.05)
+            if task.done():
+                break
+            if robot_action_superseded(request):
+                raise ValueError("操作被中止，未继续路线")
+            if time.monotonic() >= (deadline if _nav_sending else send_by):
+                raise ValueError("导航任务超时" if _nav_sending else "连接超时，未发送目标")
+            if not _nav_sending:
+                continue
+            await _require_navigation_owner(request)
+            if task.done():
+                break
+            info = monitor.report()
+            if not info["perceptionReady"]:
+                raise ValueError(info["reason"] or "原厂停避障反馈无效")
+            if info["pathObstacle"] is True:
+                await _wait_for_native_clear(request, monitor, task, deadline, info)
+            elif info["reason"] or info["pathObstacle"] is not False:
+                raise ValueError(info["reason"] or "无法核实原厂路径反馈")
+        try:
+            result = await task
+        except TimeoutError as exc:
+            raise ValueError("等待 X30 导航结果超时") from exc
         if robot_action_superseded(request):
-            return False
-        status = await _query_status_for_api(timeout=3)
-        pose = status["summary"]
-        if _check_nav_safety(status["items"], pose):
-            return False
-        _validate_map_position(floor, status, target, navigation=True)
-        speed = x30_nav_client._to_float(status["items"].get("Speed"))
-        if (pose.get("posX") is not None and pose.get("posY") is not None
-                and math.hypot(pose["posX"]-target["PosX"], pose["posY"]-target["PosY"]) <= 0.35
-                and speed is not None and abs(speed) < 0.05 and await _nav_idle()):
-            return not robot_action_superseded(request)
-        await asyncio.sleep(0.3)
-    return False
+            raise ValueError("导航已中止，未继续路线")
+        if result.get("outcome") not in ("success", "failed", "cancelled"):
+            raise ValueError("X30 导航回包无法判定任务结果")
+        _nav_sending = False
+        request.scope["nav_result_received"] = True
+        print(f"[NAV_RETURN] {datetime.now().isoformat()} {result.get('items')} {monitor.report()}", flush=True)
+        if result.get("ok"):
+            # A success racing with an unresolved alarm must not unlock the next point.
+            await monitor.verify_motion()
+        return result
+    except (Exception, asyncio.CancelledError) as exc:
+        if _nav_sending and not robot_action_superseded(request) and not _nav_cancelling:
+            feedback = monitor.report()
+            monitor.stop.set()
+            print(f"[NAV_INTERRUPT] {datetime.now().isoformat()} {exc} {feedback}", flush=True)
+            outcome = await asyncio.shield(_cancel_active_nav())
+            print(f"[NAV_STOP] {datetime.now().isoformat()} {outcome}", flush=True)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            stopped = outcome.get("stopped") is True
+            request.scope["nav_stop_confirmed"] = stopped
+            state = "导航空闲且速度接近零，请现场复核" if stopped else "未确认停稳，请立即核对现场"
+            ack = "已请求取消导航" if outcome.get("sent") else "已请求取消导航，取消回包未确认"
+            raise ValueError(f"{exc}，{ack}。{state}") from exc
+        raise
+    finally:
+        if not task.done():
+            monitor.stop.set()
+            task.cancel()
+        _nav_sending = False
+
+
+async def _wait_route_stop(floor, target, request, step, *, monitor=None):
+    """One bounded, read-only settling window. A single good or bad speed is inconclusive."""
+    global _nav_handoff
+    continuing = monitor is not None
+    if continuing:
+        _, x, y, *_ = step.points[step.index - 1]
+        phase, window = "settling", NAV_SETTLE_TIMEOUT
+    else:
+        x, y = target["PosX"], target["PosY"]
+        phase, window = "arrival", NAV_ARRIVAL_TIMEOUT
+    number = step.index + 1 if step else None
+    _nav_handoff = {"phase": phase, "step": number}
+    start = time.monotonic()
+    deadline = start + window
+    streak = samples = 0
+    last = "未收到完整状态"
+
+    async def check():
+        await _require_navigation_owner(request)
+        if monitor:
+            monitor.require_clear()
+        if time.monotonic() >= deadline:
+            raise asyncio.TimeoutError()
+
+    async def wait():
+        nonlocal samples, streak, last
+        while True:
+            await check()
+            # Never wait for someone else's active task to finish before dispatching.
+            idle = await _nav_idle(explain=continuing, timeout=min(1., deadline-time.monotonic()))
+            await check()
+            status = await _query_status_for_api(timeout=min(1., deadline-time.monotonic()))
+            pose = status["summary"]
+            issue = _check_nav_safety(status["items"], pose)
+            if issue:
+                raise ValueError(issue)
+            _validate_map_position(floor, status, target, navigation=True)
+            await check()
+            distance = math.hypot(pose["posX"] - x, pose["posY"] - y)
+            speed = abs(float(status["items"]["Speed"]))
+            samples += 1
+            last = f"速度 {speed:.3f} 米/秒，距核对点 {distance:.3f} 米，" + ("导航空闲" if idle else "未确认空闲")
+            if continuing and distance > NAV_ARRIVAL_RADIUS:
+                raise ValueError(f"已偏离上一到达点，{last}，未发送下一点")
+            near = distance <= NAV_ARRIVAL_RADIUS
+            if not continuing and step and step.index and near:
+                # Two close goals can share a 35 cm tolerance circle. Do not
+                # count the same position twice when still nearer the old point.
+                _, prev_x, prev_y, *_ = step.points[step.index - 1]
+                if (prev_x, prev_y) != (x, y):
+                    near = distance < math.hypot(pose["posX"] - prev_x, pose["posY"] - prev_y)
+                    if not near:
+                        last += "，尚未离开上一点的重叠区域"
+            stable = idle and near and speed < NAV_STOP_SPEED
+            streak = streak + 1 if stable else 0
+            if streak == 2:
+                return
+            await asyncio.sleep(NAV_SAMPLE_INTERVAL)
+
+    try:
+        await asyncio.wait_for(wait(), timeout=window)
+        await check()
+    except asyncio.TimeoutError as exc:
+        raise ValueError(f"未能连续确认到点并停稳，{last}") from exc
+    finally:
+        print(f"[NAV_HANDOFF] {datetime.now().isoformat()} phase={phase} step={number} "
+              f"samples={samples} stable={streak} elapsed={time.monotonic()-start:.3f}s {last}", flush=True)
+        _nav_handoff = None
+
+
+def _precheck_rejection(info):
+    return {"ok": False, "sent": False, "error": info["reason"], "checkRequired": True}
 
 
 @app.post("/api/nav/point")
 @exclusive_robot_action
 async def nav_point(request: Request):
-    global _nav_sending
+    global _nav_sending, _nav_monitor
     try:
         payload = await request.json()
     except Exception:
@@ -3296,8 +3635,7 @@ async def nav_point(request: Request):
         return JSONResponse({"ok": False, "error": "request body must be an object"}, status_code=400)
     try:
         floor = _validate_control_floor(payload)
-        verify = (_optional_bool(payload, False, "verifyArrival") or bool(floor and floor.get("requireGrid"))
-                  or "routeId" in payload)
+        verify = (_optional_bool(payload, False, "verifyArrival") or bool(floor) or "routeId" in payload)
         if verify and not floor:
             raise ValueError("请指定目标地图")
         target = {
@@ -3323,7 +3661,7 @@ async def nav_point(request: Request):
         if target["AngleYaw"] < -3.1416 or target["AngleYaw"] > 3.1416:
             raise ValueError("AngleYaw must be in [-3.1416, 3.1416]")
         step = route_control.read_step(payload, floor, target, LOG_DIR / "map_waypoints.sqlite3")
-        if step and (target["PointInfo"], target["Gait"], target["Manner"], target["Terrain"], target["Posture"]) != (0, 0, 0, 0, 0):
+        if verify and (target["PointInfo"], target["Gait"], target["Manner"], target["Terrain"], target["Posture"]) != (0, 0, 0, 0, 0):
             raise ValueError("路线只支持普通平地自主导航")
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
@@ -3332,9 +3670,12 @@ async def nav_point(request: Request):
         return {"ok": True, "dryRun": True, "sent": False, "message": "Navigation target validated; Type=1003 was not sent.", "target": target}
     if not confirmed:
         return JSONResponse({"ok": False, "confirmationRequired": True, "sent": False, "error": "confirmed=true is required before sending Type=1003", "target": target}, status_code=409)
-    attempted = False
     try:
         _sequence.begin(step, payload.get("routeToken"))
+        continuing = step is not None and step.index > 0
+        request.scope["nav_step"] = step.index + 1 if step else None
+        request.scope["nav_floor"] = floor
+        map_clearance.check_targets(floor, target, step, MAP_DIR)
         if verify:
             await _nav_idle(explain=True)
         status_before = await _query_status_for_api()
@@ -3342,8 +3683,8 @@ async def nav_point(request: Request):
         safety_error = _check_nav_safety(status_before["items"], status_before["summary"])
         if safety_error:
             return _nav_error(safety_error, status=status_before["items"], summary=status_before["summary"], target=target)
-        if verify and abs(float(status_before["items"]["Speed"])) > 0.05:
-            return _nav_error("机器狗尚未停稳，暂不发送下一个点")
+        if verify and not continuing and abs(float(status_before["items"]["Speed"])) >= NAV_STOP_SPEED:
+            return _nav_error("机器狗尚未停稳，未启动本次导航")
         if step:
             current = route_control.read_step(payload, floor, target, LOG_DIR / "map_waypoints.sqlite3")
             if current != step:
@@ -3351,25 +3692,44 @@ async def nav_point(request: Request):
             route_control.check_route(step, floor, status_before["summary"]["posZ"], MAP_DIR)
         if robot_action_superseded(request):
             return cancelled_robot_action()
-        attempted = True
-        _nav_sending = True
-        nav_result = await asyncio.to_thread(
-            x30_nav_client.send_nav_goal,
-            target,
-            ROBOT_HOST,
-            ROBOT_PORT,
-            ROBOT_NAV_TIMEOUT,
-        )
-        _nav_sending = False
+        with x30_navigation_guard.Monitor(ROBOT_HOST, ROBOT_PORT, ROBOT_PERCEPTION_HOST) as monitor:
+            _nav_monitor = monitor
+
+            async def verify_stopped():
+                if continuing:
+                    await _wait_route_stop(floor, target, request, step, monitor=monitor)
+                    return
+                await _nav_idle(explain=True)
+                current_status = await _query_status_for_api(timeout=2)
+                _validate_map_position(floor, current_status, target, navigation=True)
+                issue = _check_nav_safety(current_status["items"], current_status["summary"])
+                if issue or abs(float(current_status["items"]["Speed"])) >= NAV_STOP_SPEED:
+                    raise ValueError(issue or "机器狗尚未停稳，暂不发送目标")
+                if await request.is_disconnected():
+                    raise ValueError("操作页面已断开，未发送目标")
+
+            info = await monitor.prepare_for_dispatch(verify_stopped, lambda: robot_action_superseded(request))
+            print(f"[NAV_PRECHECK] {datetime.now().isoformat()} floor={floor['floorId']} "
+                  f"route={payload.get('routeId')} step={payload.get('routeIndex')} {target} {info}", flush=True)
+            if info["reason"]:
+                return _precheck_rejection(info)
+            if robot_action_superseded(request):
+                return cancelled_robot_action()
+            if step and route_control.read_step(payload, floor, target, LOG_DIR / "map_waypoints.sqlite3") != step:
+                return _nav_error("路线已修改，未发送目标")
+            nav_result = await _watch_goal(target, request, monitor)
+        _nav_monitor = None
         if not nav_result.get("ok"):
             error_code = nav_result.get("errorCode")
             error_status = nav_result.get("errorStatus")
+            state = "已取消" if nav_result.get("outcome") == "cancelled" else "执行失败"
             return JSONResponse(
                 {
                     "ok": False,
                     "dryRun": False,
                     "sent": True,
-                    "error": f"Robot rejected Type=1003 navigation: ErrorCode={error_code}, ErrorStatus={error_status}",
+                    "arrived": False, "checkRequired": True,
+                    "error": f"X30 回报导航{state}，未确认到达（ErrorCode={error_code}, ErrorStatus={error_status}）",
                     "target": target,
                     "statusBefore": status_before["items"],
                     "statusSummary": status_before["summary"],
@@ -3377,18 +3737,29 @@ async def nav_point(request: Request):
                 },
                 status_code=200,
             )
-        arrived = await _verify_arrival(floor, target, request) if verify else None
+        if verify:
+            await _wait_route_stop(floor, target, request, step)
+            await _require_navigation_owner(request)
+        arrived = True if verify else None
         next_token = _sequence.arrived(step) if arrived else None
         return {"ok": True, "dryRun": False, "sent": True, "arrived": arrived,
                 "nextRouteToken": next_token,
                 "message": "真机已确认到达" if arrived else "未核实到达，请核对实际位置和运动状态",
                 "target": target, "statusBefore": status_before["items"], "statusSummary": status_before["summary"], "navResult": nav_result}
     except Exception as exc:
-        if attempted:
-            return JSONResponse({"ok": False, "sent": None, "arrived": False,
-                                 "error": f"导航结果未确认，停止后续点位，请立即核对现场。{exc}"}, 502)
-        return _nav_error(str(exc), target=target)
+        print(f"[NAV_FAILURE] {datetime.now().isoformat()} step={request.scope.get('nav_step')} "
+              f"dispatched={bool(request.scope.get('nav_dispatch_started'))} {type(exc).__name__} {exc}", flush=True)
+        if request.scope.get("nav_result_received"):
+            return JSONResponse({"ok": False, "sent": True, "arrived": False, "checkRequired": True,
+                                 "nextRouteToken": None, "error": f"X30 已返回结果，未确认到达。{exc}"})
+        if request.scope.get("nav_dispatch_started"):
+            stopped = request.scope.get("nav_stop_confirmed", False)
+            return JSONResponse({"ok": False, "sent": None, "arrived": False, "checkRequired": True,
+                                 "stopped": stopped,
+                                 "error": str(exc) if stopped else f"导航结果未确认，请核对现场。{exc}"}, 502)
+        return _precheck_rejection({"reason": str(exc) or "导航复核超时，请检查连接"})
     finally:
+        _nav_monitor = None
         _nav_sending = False
 # ==================== 迁移新增代码结束 ====================
 

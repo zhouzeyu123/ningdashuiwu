@@ -19,6 +19,7 @@ from typing import Any
 DEFAULT_HOST = "192.168.1.106"
 DEFAULT_PORT = 30000
 DEFAULT_TIMEOUT = 10
+GOAL_CONNECT_TIMEOUT = 2.0
 
 # Existing project scripts that have been used with the robot use EB 90 EB 90.
 # Some protocol documents mention EB 91 EB 90; keep this constant easy to
@@ -82,15 +83,26 @@ def build_packet(xml_str: str, seq: int = DEFAULT_SEQ) -> bytes:
     return header + payload
 
 
-def recv_exact(sock: socket.socket, size: int) -> bytes:
+def _remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("X30 导航目标请求超时")
+    return remaining
+
+
+def recv_exact(sock: socket.socket, size: int, *, deadline: float | None = None) -> bytes:
     chunks: list[bytes] = []
     remaining = size
     while remaining > 0:
+        if deadline is not None:
+            sock.settimeout(_remaining(deadline))
         chunk = sock.recv(remaining)
         if not chunk:
             raise ConnectionError("connection closed before full response was received")
         chunks.append(chunk)
         remaining -= len(chunk)
+    if deadline is not None:
+        _remaining(deadline)
     return b"".join(chunks)
 
 
@@ -101,22 +113,34 @@ def send_xml_request(
     timeout: float = DEFAULT_TIMEOUT,
     seq: int = DEFAULT_SEQ,
     before_send=None,
+    *, goal_deadline: float | None = None,
 ) -> str:
     packet = build_packet(xml_str, seq=seq)
+    # A long navigation reply budget must not allow a late connection to
+    # dispatch an old goal. Other command types keep their per-I/O timeouts.
+    send_by = None
+    if goal_deadline is not None:
+        send_by = min(goal_deadline, time.monotonic() + GOAL_CONNECT_TIMEOUT)
+        timeout = _remaining(send_by)
     with socket.create_connection((host, int(port)), timeout=timeout) as sock:
-        sock.settimeout(timeout)
+        if send_by is None:
+            sock.settimeout(timeout)
+        else:
+            _remaining(send_by)
         if before_send is not None:
             before_send()
+        if send_by is not None:
+            sock.settimeout(_remaining(send_by))
         sock.sendall(packet)
 
-        header = recv_exact(sock, HEADER_SIZE)
+        header = recv_exact(sock, HEADER_SIZE, deadline=goal_deadline)
         sync0, sync1, sync2, sync3, payload_len, _seq, _reserved = struct.unpack(HEADER_FMT, header)
         if (sync0, sync1, sync2, sync3) != SYNC_WORD:
             got = " ".join(f"{byte:02X}" for byte in (sync0, sync1, sync2, sync3))
             expected = " ".join(f"{byte:02X}" for byte in SYNC_WORD)
             raise ValueError(f"invalid X30 response sync word: got {got}, expected {expected}")
 
-        payload = recv_exact(sock, payload_len) if payload_len > 0 else b""
+        payload = recv_exact(sock, payload_len, deadline=goal_deadline) if payload_len > 0 else b""
         return payload.decode("utf-8", errors="replace")
 
 
@@ -258,10 +282,11 @@ def send_motion_control(
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
     timeout: float = DEFAULT_TIMEOUT,
+    *, before_send=None,
 ) -> dict[str, Any]:
     """Send Type=2 motion-control command to the robot."""
     xml = build_request_xml("2", command=str(int(command)), items={"Value": value})
-    raw_xml = send_xml_request(host, port, xml, timeout=timeout, seq=DEFAULT_SEQ)
+    raw_xml = send_xml_request(host, port, xml, timeout=timeout, seq=DEFAULT_SEQ, before_send=before_send)
     items = parse_items(raw_xml)
     parsed = parse_error_result(items)
     return {
@@ -274,10 +299,12 @@ def send_motion_control(
 
 def _nav_request(
     msg_type: str, host: str, port: int, timeout: float, items: dict[str, Any] | None = None,
-    *, before_send=None,
+    *, before_send=None, goal_deadline: float | None = None,
 ) -> dict[str, Any]:
     xml = build_request_xml(msg_type, command="1", items=items)
     options = {"before_send": before_send} if before_send is not None else {}
+    if goal_deadline is not None:
+        options["goal_deadline"] = goal_deadline
     raw = send_xml_request(host, port, xml, timeout=timeout, seq=DEFAULT_SEQ, **options)
     root = ET.fromstring(raw)
     types = root.findall("Type")
@@ -346,8 +373,15 @@ def send_nav_goal(
     timeout: float = DEFAULT_TIMEOUT,
     *, before_send=None,
 ) -> dict[str, Any]:
-    response = _nav_request("1003", host, port, timeout, normalize_nav_target(target), before_send=before_send)
-    return {**response, **parse_nav_result(response["items"])}
+    """Send one goal. Its timeout covers connection, write and all reply fragments."""
+    if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("X30 导航超时必须是有限正数")
+    deadline = time.monotonic() + timeout
+    response = _nav_request("1003", host, port, timeout, normalize_nav_target(target),
+                            before_send=before_send, goal_deadline=deadline)
+    result = {**response, **parse_nav_result(response["items"])}
+    _remaining(deadline)
+    return result
 
 
 def summarize_robot_status(items: dict[str, str]) -> dict[str, Any]:

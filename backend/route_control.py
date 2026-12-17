@@ -74,6 +74,9 @@ class Sequence:
     def clear(self):
         self.pending = None
 
+    def has_continuation(self):
+        return self.pending is not None and self.pending[0] >= time.monotonic()
+
     def begin(self, step, token):
         pending = self.pending
         self.clear()

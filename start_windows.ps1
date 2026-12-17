@@ -1,5 +1,5 @@
 ﻿# Windows 本地启动脚本（对应 Jetson 上的 start_jetson.sh）
-# 直连机器狗可做真机联调。普通启动保持 20% 的导航电量门槛。
+# Windows 地图导航最低电量为 10%。旧开关仅用于兼容已有启动命令。
 param([switch]$NavigationBatteryTest)
 $ErrorActionPreference = "Stop"
 $ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -34,20 +34,20 @@ if ($listener) {
         Write-Warning "本项目已占用 8000 端口（PID $ownerId），但地图接口尚未就绪。请稍后访问 $appUrl/，无需重复启动。"
         return
     }
-    Write-Host "巡检系统已在运行（PID $ownerId），无需重复启动。请直接访问 $appUrl/" -ForegroundColor Green
-    # 虚拟环境可能在实际 Python 进程和启动脚本之间增加一层启动器。
-    $parent = $owner
-    foreach ($level in 1..2) {
-        $previous = $parent
-        $parent = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$($previous.ParentProcessId)" -ErrorAction SilentlyContinue
-        if (!$parent -or $parent.CreationDate -gt $previous.CreationDate) { break }
-        if ($parent.Name -in @('pwsh.exe','powershell.exe') -and
-            $parent.CommandLine -match '(?i)-File\s+.*start_windows\.ps1"?\s+-NavigationBatteryTest(?:\s|$)') {
-            Write-Warning "当前后台服务仍使用 8% 导航电量联调门槛。重复运行脚本不会切换到普通模式。"
-            return
-        }
+    $navFiles = @($entry, "$ROOT\backend\x30_navigation_guard.py", "$ROOT\backend\x30_safety_feedback.py",
+                  "$ROOT\backend\map_clearance.py", "$ROOT\backend\x30_nav_client.py", "$ROOT\backend\obstacle_stream.py",
+                  "$ROOT\backend\route_control.py", "$ROOT\backend\access_control.py")
+    $changedFiles = Get-Item -LiteralPath $navFiles -ErrorAction SilentlyContinue |
+        Where-Object { $owner.CreationDate -and $_.LastWriteTime -gt $owner.CreationDate }
+    if ($changedFiles) {
+        Write-Warning "后台进程（PID $ownerId）尚未加载这些文件的最新修改（$($changedFiles.Name -join '、')）。重复运行启动脚本不会加载更新。"
+        Write-Warning "当前终端没有启动新服务。在 PS 提示符下按 Ctrl+C 无法停止占用 8000 端口的旧后台。"
+        Write-Host "旧后台启动于 $($owner.CreationDate.ToString('yyyy-MM-dd HH:mm:ss'))，程序为 $entry"
+        Write-Host "先确认没有任务且机器狗已停稳。只有仍在运行旧服务的原终端能用 Ctrl+C 正常退出。隐藏启动时可能没有可见窗口。"
+        Write-Host "旧后台正常退出、8000 端口释放后，再运行 .\start_windows.ps1。"
+    } else {
+        Write-Host "巡检系统已在运行（PID $ownerId），无需重复启动。请直接访问 $appUrl/" -ForegroundColor Green
     }
-    Write-Host "保留已运行服务的启动参数，没有切换电量模式。"
     return
 }
 
@@ -55,7 +55,9 @@ $env:PYTHONUTF8 = "1"
 $env:PYTHONUNBUFFERED = "1"
 $env:MYAPP_LOCAL_AUTH = "0"
 $env:MYAPP_PUBLIC_MODE = "0"
-$env:MYAPP_NAV_BATTERY_TEST = if ($NavigationBatteryTest) { "1" } else { "0" }
+if ($NavigationBatteryTest) {
+    Write-Host "Windows 地图导航最低电量已统一为 10%，无需额外的联调参数。"
+}
 $env:MYAPP_BACKEND_URL = $appUrl
 $env:MYAPP_WATER_DEVICE = "cpu"
 $env:MYAPP_WATER_PRELOAD = "0"

@@ -10,8 +10,10 @@ from pydantic import BaseModel
 
 if __package__:
     from .robot_link import parse_grid
+    from . import map_clearance
 else:
     from robot_link import parse_grid
+    import map_clearance
 
 
 def validate_live_grid(floor, items):
@@ -181,8 +183,24 @@ def route_points(database_path, floor, route_id):
     return points
 
 
-def create_router(load_floors, database_path):
+def create_router(load_floors, database_path, map_dir=None):
     router = APIRouter(prefix="/api/map")
+
+    def point_list(floor, points, **extra):
+        response = {"waypoints": points, **extra}
+        if map_dir is not None:
+            response["minClearanceM"] = map_clearance.TURN_RADIUS
+            response["warningClearanceM"] = map_clearance.WARNING_RADIUS
+            try:
+                checks = map_clearance.clearance(floor, points, map_dir)
+            except ValueError as exc:
+                # Keep the point list editable even when the map cannot be verified.
+                response["clearanceError"] = str(exc)
+                checks = [{"distance": None, "blocked": True} for _ in points]
+            for point, check in zip(points, checks):
+                point.update(clearanceM=check["distance"], blocked=check["blocked"],
+                             caution=check.get("caution", False))
+        return response
 
     def configured_floor(floor_id):
         for floor in load_floors().get("floors", []):
@@ -192,9 +210,10 @@ def create_router(load_floors, database_path):
 
     @router.get("/{floor_id}/waypoints")
     def list_waypoints(floor_id: str):
-        _, key = configured_floor(floor_id)
+        floor, key = configured_floor(floor_id)
         with _database(database_path) as db:
-            return {"waypoints": _points(db, key)}
+            points = _points(db, key)
+        return point_list(floor, points)
 
     @router.post("/{floor_id}/waypoints")
     def add_waypoint(floor_id: str, point: WaypointInput):
@@ -217,11 +236,11 @@ def create_router(load_floors, database_path):
             )
             points = _points(db, key)
         saved_point = next(p for p in points if (p["posX"], p["posY"], p["posZ"], p["angleYaw"]) == coords)
-        return {"waypoints": points, "id": saved_point["id"]}
+        return point_list(floor, points, id=saved_point["id"])
 
     @router.patch("/{floor_id}/waypoints/{point_id}")
     def update_waypoint_height(floor_id: str, point_id: int, point: WaypointHeight):
-        _, key = configured_floor(floor_id)
+        floor, key = configured_floor(floor_id)
         if str(point.mapId) != key[1]:
             raise HTTPException(409, "地图编号已更新，请刷新后重新选择点位")
         if not math.isfinite(point.posZ):
@@ -238,11 +257,12 @@ def create_router(load_floors, database_path):
                 raise HTTPException(409, "更改高度后将与已有点位重复") from None
             if changed.rowcount != 1:
                 raise HTTPException(404, "当前地图没有此点位")
-            return {"id": point_id, "waypoints": _points(db, key)}
+            points = _points(db, key)
+        return point_list(floor, points, id=point_id)
 
     @router.delete("/{floor_id}/waypoints/{point_id}")
     def delete_waypoint(floor_id: str, point_id: int):
-        _, key = configured_floor(floor_id)
+        floor, key = configured_floor(floor_id)
         if not _valid_id(point_id):
             raise HTTPException(404, "当前地图没有此点位")
         with _database(database_path) as db:
@@ -250,7 +270,8 @@ def create_router(load_floors, database_path):
                 db.execute("DELETE FROM waypoints WHERE floor_id = ? AND map_id = ? AND id = ?", (*key, point_id))
             except sqlite3.IntegrityError:
                 raise HTTPException(409, "此点位已被路线引用，请先编辑或删除关联路线") from None
-            return {"waypoints": _points(db, key)}
+            points = _points(db, key)
+        return point_list(floor, points)
 
     @router.get("/{floor_id}/routes")
     def list_routes(floor_id: str):

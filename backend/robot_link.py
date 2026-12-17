@@ -40,6 +40,9 @@ class PoseData:
     ts: float              # 时间戳(Unix秒)
     mapId: Optional[int] = None  # 仅保留设备上报的编号，0 也是有效地图
     grid: Optional[dict] = None  # 当前定位栅格参数，与现场地图核对
+    speed: Optional[float] = None
+    chargeState: Optional[int] = None
+    onDockState: Optional[int] = None
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -175,6 +178,9 @@ def query_pose(host: str, port: int, timeout: float = 3.0) -> PoseData:
                 yawRad=yaw, yawDeg=math.degrees(yaw),
                 location=location, motionState=motion,
                 electricity=elec, valid=valid, ts=now, mapId=map_id, grid=parse_grid(items),
+                speed=_to_float(pick("Speed")),
+                chargeState=_to_int(pick("ChargeState", "charge_state")),
+                onDockState=_to_int(pick("OnDockState", "on_dock_state")),
             )
     except (socket.timeout, ConnectionRefusedError, OSError, UnicodeDecodeError, ET.ParseError):
         return fail

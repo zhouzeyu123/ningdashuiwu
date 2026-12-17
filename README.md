@@ -1,41 +1,63 @@
 # 宁大水务 · X30 巡检系统
 
-这份私有归档保存了 2026 年 12 月 14 日 18:10 的导航源码快照 `20261214-9`，以及 12 月 16 日从 Windows 联调项目导出的现场地图、点位和路线。地图、点云和路线包含现场布局信息，请保持仓库私有。
+Windows 联调和 Jetson 部署共用一套巡检程序。操作员可以在地图上保存点位、编排多条路线、查看机器狗上报的位置和任务进度。
 
-## 版本范围
+当前版本 `20261216-2` 包含多点导航衔接、原厂停障反馈处理和无线连接检查。上一个归档版本 [20261214-9](https://github.com/zhouzeyu123/ningdashuiwu/tree/20261214-9) 保留在 Git 历史中。
 
-- `frontend/` 和 `backend/` 来自本机恢复目录 `restored-20261214-9`。前端资源版本为 `app.js?v=20261214-9`。版本依据是 18:10:37 的测试副本及 18:10:54 的启动日志。
-- 此版本保留当时的 Windows 电量测试选项。它没有后续新增的电脑端近障检查和感知断流处理。归档只验证了离线测试，无法据此确认真机避障能力或通行安全。
-- 同目录保存了 `tests/`、`requirements-jetson.txt` 和两份启动脚本。部分公共依赖由恢复时的兼容文件补齐，包含 `backend/x30_nav_client.py`。原恢复目录未包含完整的设备脚本、模型、运行环境或机器人固件。
-- 导出时清空了 `backend/acoustic_actions.json` 中的无线网络名称和密码示例，保留其余源码。运行日志、设备私有配置、登录数据库和虚拟环境均未打包。
+## 地图与路线
 
-## 现场地图与路线
-
-| 地图 | 当前点位数 | 当前路线数 | 底图 |
+| 地图 | 点位数 | 路线数 | 数据 |
 | --- | ---: | ---: | --- |
-| 110 | 10 | 3 | [110](outputs/map/110-20261214-160518.png) |
-| F1 | 2 | 0 | [一层](outputs/map/F1.png) |
-| F2 | 0 | 0 | [二层](outputs/map/F2.png) |
+| 110 | 12 | 3 | [平面图](outputs/map/110-20261214-160518.png) · [原始栅格、点云与建图记录](map_sources/110-20261214-160518/) |
+| F1 | 2 | 0 | [一层平面图](outputs/map/F1.png) |
+| F2 | 0 | 0 | [二层平面图](outputs/map/F2.png) |
 
-[地图配置](outputs/map/floors.json) 保留分辨率、原点和地图标识。110 图的[建图原始数据](map_sources/110-20261214-160518/)包括栅格、点云、会话和优化数据。原有 `SHA256SUMS` 覆盖 274 个文件。另加四个空的 `.gitkeep`，用于保留原本为空的地图子目录。
+110 图的三条路线按本次导出时的页面序号显示。
 
-| 数据副本 | 数据库 | 可直接查看的 JSON | 内容 |
-| --- | --- | --- | --- |
-| 12 月 16 日现场数据 | [项目默认路径](logs/map_waypoints.sqlite3) | [现场点位与路线](data/routes.json) | 12 个点位、3 条路线、共 11 步 |
-| 恢复目录自带数据 | [历史副本](history/20261214-9/map_waypoints.sqlite3) | [历史点位与路线](history/20261214-9/routes.json) | 10 个点位、2 条路线、共 9 步 |
+| 路线 | 步数 | 执行顺序 |
+| --- | ---: | --- |
+| test | 2 | P1 → P2 |
+| test-现场调整版 | 2 | P9 → P10 |
+| 110路线 | 8 | P1 → P2 → P6 → P3 → P8 → P12 → P5 → P1 |
 
-两份数据都包含 `test`（2 步）和 `围绕104运动`（7 步）。现场数据另有 `test-现场调整版`（2 步）。历史副本来自恢复目录，无法证明它与 18:10 当时的数据库完全一致。
+[地图配置](outputs/map/floors.json) 记录地图标识、分辨率和原点。服务从 [SQLite 数据库](logs/map_waypoints.sqlite3) 读取点位和路线。[JSON 快照](data/routes.json) 中的 `waypoint_ids` 依次引用点位的数据库 ID。通过界面编辑路线后，JSON 快照不会自动更新。旧版数据另见 [历史副本](history/20261214-9/)。
 
-数据库通过 SQLite 一致性备份导出，已核对每个点位、路线顺序、地图归属和外键。JSON 中的 `waypoint_ids` 按执行顺序引用同一文件中 `waypoints` 的 `id`，与页面临时显示的序号可能不同。JSON 仅记录归档时的数据，后续编辑数据库不会自动更新 JSON。
+## Windows 联调
 
-## 离线检查
+在仓库根目录打开 PowerShell。首次运行需安装 Python 3.10 并创建虚拟环境。
 
-在具备测试依赖的 Python 环境中，从仓库根目录运行以下命令。
-
-```sh
-python -B -m unittest discover -s tests
+```powershell
+py -3.10 -m venv .venv-win
+.\.venv-win\Scripts\python.exe -m pip install -r requirements-jetson.txt
+.\start_windows.ps1
 ```
 
-导出时使用 Python 3.10 验证了 21 项单元测试，并检查了 Python、JavaScript 和 JSON 的语法。测试没有向机器狗发送指令。
+打开 [本机巡检界面](http://127.0.0.1:8000/)。Windows 启动脚本关闭本机登录验证，请勿将该端口转发到公网。页面切换地图只选择本地视图，执行任务前还需核对真机加载的地图和定位。
 
-根目录的 [sha256.txt](sha256.txt) 记录除清单自身外的全部归档文件。在支持 `sha256sum` 的终端可使用 `sha256sum -c sha256.txt` 核对。
+- 无线联调时先在 Windows 连接机器狗热点，再在同一终端设置 `$env:X30_WIFI_SSIDS` 为实际热点名称，多个名称用英文逗号分隔。运行 `.\检查X30无线.cmd` 可只读检查连接和反馈。有线联调可运行 `.\检查X30网线.cmd`。
+- 通过 SSH 检查地图前，设置 `$env:X30_SSH_USER` 为设备登录名并核对主机密钥。工具默认使用远端用户主目录下的 `jy_cog/system`。重载工具会中断定位，执行前需确认停稳且没有任务。
+- 设备和语音识别配置可参考 [相机配置模板](camera.local.json.example) 和 [语音配置模板](.env.example)。请将本地配置和凭据留在设备上。
+
+## 导航行为
+
+路线图的连线表示点位顺序，实际行走路径由机器狗规划。程序确认当前点到达并等待停稳后，才会下发下一点。原厂报告停障且反馈正常时，程序等待原任务继续，障碍解除后机器狗可能自行恢复运动。反馈中断、等待超时或取消任务时，请在现场确认机器狗状态。Windows 版地图导航最低电量为 10%，Jetson 版为 20%。
+
+请在受控场地由现场人员监护，先核对定位、行走区域和急停手段。历史点位不能代表现场当前可通行。
+
+## Jetson 与可选模块
+
+Jetson 使用 `.venv` 和 [jetson.env.example](jetson.env.example)，启动脚本为 `bash start_jetson.sh`。完整环境检查 `bash start_jetson.sh --check` 需要另行安装的 PyTorch、积水检测 SDK 和模型权重。喊话器依赖 Node.js 18 或更高版本。仓库未包含模型包、机械臂运行环境、机器人固件、现场私有配置或运行日志。
+
+## 离线验证
+
+在安装好 Python 依赖的环境下运行下列命令。浏览器测试还需要 Node.js、`playwright-core` 和 Chromium，可用环境变量 `CHROME_PATH` 指定浏览器可执行文件。
+
+```sh
+python -B -m unittest discover -s tests -p "test_*.py"
+node tests/start_handoff.cjs
+node tests/start_feedback.cjs
+node tests/start_confirmation.cjs
+node tests/teleop_controls.cjs
+```
+
+本次导出通过 130 项 Python 测试和 4 组前端离线测试。测试不向真机发送运动指令。[SHA-256 清单](sha256.txt) 覆盖提交中除清单自身外的文件，在支持 `sha256sum` 的终端可运行 `sha256sum -c sha256.txt` 校验初始快照。
